@@ -10,6 +10,7 @@ from claimledger.contracts import (
     CaseSummary,
     Contract,
     HeldRun,
+    PrecedentRef,
     Proposal,
     RejectedClause,
     Revision,
@@ -20,6 +21,7 @@ from claimledger.contracts import (
 from claimledger.evidence import EvidenceItem, content_hash, normalize_text
 from claimledger.execution import Cents, RefundLimits, check_refund
 from claimledger.retrieval.hybrid import ACTIVE, COLUMNS, Candidate
+from claimledger.storage.diff import proposal_diff
 from claimledger.storage.repository import (
     CASE_COLUMNS,
     EVIDENCE_COLUMNS,
@@ -77,6 +79,8 @@ class InvestigationRepository(Repository):
             frozen = row.pop("external_freeze_flag")
             active_id = row.pop("active_run_id")
             permitted = {"open", "review", "stale"} if resume is None else {"held"}
+            if trigger == "policy_change":
+                permitted = {"stale"}
             if frozen or status not in permitted or (resume is not None and active_id != resume):
                 raise RunRejected("case_not_available")
             media = row.pop("media_refs")
@@ -84,10 +88,10 @@ class InvestigationRepository(Repository):
             await conn.execute(
                 """
                 UPDATE dispute_cases
-                SET status = 'investigating', active_run_id = %s, hold_reason = NULL
+                SET status = 'investigating', active_run_id = %s, hold_reason = %s
                 WHERE case_id = %s
                 """,
-                (run_id, case_id),
+                (run_id, "policy_change" if trigger == "policy_change" else None, case_id),
             )
             await _append(conn, case_id, run_id, "run.started", TraceDetail(mode=mode))
             return InvestigationInput(
@@ -176,6 +180,7 @@ class InvestigationRepository(Repository):
         evidence: list[str],
         rejected: list[RejectedClause],
         visuals: list[VisualCheck],
+        precedents: list[PrecedentRef],
     ) -> Revision:
         case_id = inputs.case.case_id
         async with self.pool.connection() as conn:
@@ -194,7 +199,8 @@ class InvestigationRepository(Repository):
                 await conn.execute(
                     """
                     SELECT o.paid_cents, o.refunded_cents, c.external_freeze_flag,
-                        c.active_run_id, c.status, statement_timestamp() AS at,
+                        c.active_run_id, c.status, c.latest_revision_id, c.review_epoch,
+                        statement_timestamp() AS at,
                         c.requested_cents
                     FROM dispute_cases c JOIN orders o USING (order_id)
                     WHERE c.case_id = %s
@@ -203,11 +209,12 @@ class InvestigationRepository(Repository):
                 )
             ).fetchone()
             assert row is not None
+            latest_epoch = await epoch(conn)
             if (
                 row["active_run_id"] != run_id
                 or row["status"] != "investigating"
                 or row["external_freeze_flag"]
-                or await epoch(conn) != inputs.policy_epoch
+                or (latest_epoch != inputs.policy_epoch and row["review_epoch"] != latest_epoch)
             ):
                 raise RunRejected("inputs_changed")
             clause = await (
@@ -233,17 +240,27 @@ class InvestigationRepository(Repository):
             )
             if proposal.limits != limits or check_refund(proposal.refund_cents, limits):
                 raise RunRejected("ledger_changed")
+            prior = None
+            if row["latest_revision_id"] is not None:
+                previous = await (
+                    await conn.execute(
+                        f"SELECT {REVISION_COLUMNS} FROM case_revisions WHERE revision_id = %s",
+                        (row["latest_revision_id"],),
+                    )
+                ).fetchone()
+                prior = Revision.model_validate(previous)
+            changes = proposal_diff(prior, proposal)
             record = await (
                 await conn.execute(
                     f"""
                     INSERT INTO case_revisions (
                         revision_id, case_id, run_id, rev_number, policy_epoch, trigger_type,
                         evidence_ids, applied_clauses, rejected_clauses, visual_checks,
-                        proposal_json
+                        proposal_json, diff_from_prev, used_precedents
                     ) VALUES (%s, %s, %s,
                         (SELECT coalesce(max(rev_number), 0) + 1 FROM case_revisions
                          WHERE case_id = %s),
-                        %s, %s, %s, %s, %s, %s, %s)
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING {REVISION_COLUMNS}
                     """,
                     (
@@ -258,6 +275,8 @@ class InvestigationRepository(Repository):
                         Jsonb([item.model_dump(mode="json") for item in rejected]),
                         Jsonb([item.model_dump(mode="json") for item in visuals]),
                         Jsonb(proposal.model_dump(mode="json")),
+                        Jsonb([item.model_dump(mode="json") for item in changes]),
+                        Jsonb([item.model_dump(mode="json") for item in precedents]),
                     ),
                 )
             ).fetchone()
@@ -265,9 +284,9 @@ class InvestigationRepository(Repository):
             await conn.execute(
                 """
                 UPDATE dispute_cases SET latest_revision_id = %s, status = 'review',
-                    hold_reason = NULL, active_run_id = NULL WHERE case_id = %s
+                    review_epoch = %s, hold_reason = NULL, active_run_id = NULL WHERE case_id = %s
                 """,
-                (revision.revision_id, case_id),
+                (revision.revision_id, latest_epoch, case_id),
             )
             await _append(conn, case_id, run_id, "guard.accepted", TraceDetail())
             await _append(

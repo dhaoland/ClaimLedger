@@ -15,6 +15,7 @@ from claimledger.contracts import (
     Contract,
     EventName,
     HeldRun,
+    PrecedentRef,
     Proposal,
     ProposalDraft,
     RejectedClause,
@@ -38,6 +39,7 @@ from claimledger.storage.investigation import (
     InvestigationRepository,
     LedgerAmounts,
 )
+from claimledger.storage.precedents import PrecedentService
 
 PLAN = (
     "Plan one evidence step and return a JSON object with tool and hypothesis. "
@@ -62,6 +64,9 @@ ADJUDICATE = (
 MAX_STEPS = 5
 MAX_REPAIRS = 2
 AUTO_REVIEW_CENTS = 60_000
+WITH_PRECEDENT = (
+    ADJUDICATE + " Reviewed precedents are advisory. Current written rules take priority."
+)
 
 type Tool = Literal[
     "order_breakdown",
@@ -93,6 +98,7 @@ class State(TypedDict, total=False):
     chosen: Wire
     rejected: list[Wire]
     policy: Wire
+    precedents: list[Wire]
     limits: Wire
     draft: Wire
     repairs: int
@@ -148,6 +154,7 @@ class InvestigationGraph:
         self.search = search
         self.client = client
         self.budget = budget or ContextBudgetManager()
+        self.precedents = PrecedentService(repository, search.provider, chat)
         self.media = load_media()
 
         child = StateGraph(State)
@@ -276,6 +283,8 @@ class InvestigationGraph:
         visual = self.visual_checks(inputs.media_ids, results)
         mismatch = any(item.status == "mismatch" for item in visual)
         required = {"order_breakdown"}
+        if inputs.case.domain_type == "goods":
+            required.add("shipment_identity")
         if inputs.media_ids:
             required.update({"inspect_visual_evidence", "shipment_identity"})
         if mismatch:
@@ -421,11 +430,15 @@ class InvestigationGraph:
         original = await self.repo.store_evidence(
             inputs.case.case_id, "POLICY", chosen.clause_id, chosen.norm_content
         )
+        precedents = await self.precedents.lookup(
+            inputs.case.case_id, inputs.case.domain_type, query, inputs.as_of
+        )
         await self.event(state, "search.completed", TraceDetail(latency_ms=elapsed(start)))
         return {
             "chosen": chosen.model_dump(mode="json"),
             "rejected": [item.model_dump(mode="json") for item in rejected],
             "policy": original.model_dump(mode="json"),
+            "precedents": [item.model_dump(mode="json") for item in precedents],
             "limits": RefundLimits(
                 paid_cents=ledger.paid_cents,
                 refunded_cents=ledger.refunded_cents,
@@ -451,7 +464,18 @@ class InvestigationGraph:
             "evidence": await self.context(state, ADJUDICATE, chosen.search_text),
             "correction": state.get("correction"),
         }
-        raw = await self.request(state, ADJUDICATE, payload, mode)
+        precedents = [
+            PrecedentRef.model_validate(record).model_dump(
+                mode="json", exclude={"precedent_id", "source_case_id"}
+            )
+            for record in state.get("precedents", [])
+        ]
+        instructions = ADJUDICATE
+        if precedents:
+            instructions = WITH_PRECEDENT
+            payload["precedents"] = precedents
+            self.budget.prepare(instructions, inputs.case.customer_claim, canonical(precedents), [])
+        raw = await self.request(state, instructions, payload, mode)
         try:
             draft = ProposalDraft.model_validate_json(raw)
         except ValidationError:
@@ -506,6 +530,7 @@ class InvestigationGraph:
             ],
             [RejectedClause.model_validate(raw) for raw in state.get("rejected", [])],
             [VisualCheck.model_validate(raw) for raw in state.get("visual", [])],
+            [PrecedentRef.model_validate(raw) for raw in state.get("precedents", [])],
         )
         return {"revision": revision.model_dump(mode="json")}
 

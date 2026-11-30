@@ -70,6 +70,20 @@ class VisualCheck(Contract):
     compared: dict[str, str | None]
 
 
+class FieldChange(Contract):
+    field: str
+    before: int | str
+    after: int | str
+
+
+class PrecedentRef(Contract):
+    precedent_id: UUID
+    source_case_id: str
+    scenario_summary: str
+    ruling_principle: str
+    refund_cents: Cents
+
+
 class Revision(Contract):
     revision_id: UUID
     run_id: UUID
@@ -83,6 +97,8 @@ class Revision(Contract):
     visual_checks: tuple[VisualCheck, ...] = ()
     review_note: str = ""
     remember_precedent: bool = False
+    diff_from_prev: tuple[FieldChange, ...] = ()
+    used_precedents: tuple[PrecedentRef, ...] = ()
     proposal: Proposal
     created_at: datetime
 
@@ -149,6 +165,8 @@ type EventName = Literal[
     "fulfillment.completed",
     "fulfillment.retry",
     "fulfillment.blocked",
+    "policy.affected",
+    "precedent.saved",
 ]
 
 

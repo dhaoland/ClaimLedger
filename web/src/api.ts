@@ -38,7 +38,31 @@ export interface Revision {
   rejected_clauses: { clause_id: string; reason: string }[]
   review_note: string
   remember_precedent: boolean
+  diff_from_prev: { field: string; before: number | string; after: number | string }[]
+  used_precedents: PrecedentCard[]
   proposal: { refund_cents: number; compensation_cents: number; rationale: string; clause_id: string; citation: Span; limits: Limits }
+}
+
+export interface PrecedentCard {
+  precedent_id: string
+  source_case_id: string
+  scenario_summary: string
+  ruling_principle: string
+  refund_cents: number
+}
+
+export interface Precedent extends PrecedentCard {
+  source_revision_id: string
+  revoked: boolean
+  created_at: string
+}
+
+export interface Publication {
+  policy_epoch: number
+  clause_id: string
+  impact: { overrides: string[]; rationale: string }
+  affected_case_ids: string[]
+  skipped_cases: number
 }
 
 export interface VisualCheck {
@@ -95,3 +119,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const casePath = (id: string) => `/cases/${encodeURIComponent(id)}`
+
+export const post = <T>(path: string, body: object) => api<T>(path, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})

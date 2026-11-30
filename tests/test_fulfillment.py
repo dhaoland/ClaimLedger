@@ -2,7 +2,6 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -41,16 +40,6 @@ def sql(statement: str) -> str:
         "claimledger",
         stdin=statement,
     ).strip()
-
-
-@pytest.fixture
-def integration() -> Iterator[httpx.Client]:
-    url = os.getenv("CLAIMLEDGER_TEST_URL")
-    project = os.getenv("CLAIMLEDGER_TEST_COMPOSE_PROJECT")
-    if not url or not project:
-        pytest.skip("Compose test URL and project are required")
-    with httpx.Client(base_url=url, timeout=30) as client:
-        yield client
 
 
 def fixture_case(

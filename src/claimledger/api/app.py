@@ -2,7 +2,7 @@ import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, cast
@@ -15,12 +15,15 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
+from pydantic import ValidationError
 
+from claimledger.api.workflow import process_work
 from claimledger.contracts import CaseDossier, CaseSummary, HeldRun, Revision, RunRejected
 from claimledger.evidence.media import render_media
 from claimledger.graphs.investigation import InvestigationGraph
 from claimledger.mcp.client import McpClient
 from claimledger.providers.deepseek import ChatProvider
+from claimledger.providers.replay import ProviderError
 from claimledger.providers.runtime import RECORDING, ProviderMode, provider
 from claimledger.providers.search import SearchProvider
 from claimledger.retrieval.hybrid import HybridSearch
@@ -33,6 +36,8 @@ from claimledger.storage.approval import (
     ExternalEvent,
 )
 from claimledger.storage.investigation import InvestigationRepository
+from claimledger.storage.policy_impact import PolicyImpactService, Publication, PublishPolicy
+from claimledger.storage.precedents import Precedent
 from claimledger.storage.repository import CaseMissing, Repository
 
 logger = logging.getLogger(__name__)
@@ -44,6 +49,7 @@ class Services:
     graph: InvestigationGraph
     mode: ProviderMode
     approval: ApprovalService
+    policies: PolicyImpactService
 
 
 def state(request: Request) -> Services:
@@ -66,19 +72,29 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
             )
             repository = InvestigationRepository(pool)
             tokenizer = PolicyTokenizer(item.clause_id for item in load_policies())
+            chat = ChatProvider(transport)
+            graph = InvestigationGraph(
+                repository,
+                chat,
+                HybridSearch(pool, embedding, tokenizer),
+                McpClient(os.getenv("EVIDENCE_MCP_URL", "http://127.0.0.1:8461/mcp")),
+                checkpointer,
+            )
+            policies = PolicyImpactService(repository, embedding, chat, mode)
             app.state.services = Services(
                 repository,
-                InvestigationGraph(
-                    repository,
-                    ChatProvider(transport),
-                    HybridSearch(pool, embedding, tokenizer),
-                    McpClient(os.getenv("EVIDENCE_MCP_URL", "http://127.0.0.1:8461/mcp")),
-                    checkpointer,
-                ),
+                graph,
                 mode,
                 ApprovalService(repository),
+                policies,
             )
-            yield
+            work = asyncio.create_task(process_work(graph, policies))
+            try:
+                yield
+            finally:
+                work.cancel()
+                with suppress(asyncio.CancelledError):
+                    await work
 
     api = FastAPI(title="ClaimLedger", lifespan=lifespan)
 
@@ -152,6 +168,38 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
         except CaseMissing:
             raise HTTPException(404, "case_not_found") from None
         return await dossier(request, case_id)
+
+    @api.post("/api/policies/publish")
+    async def publish(request: Request, command: PublishPolicy) -> Publication:
+        try:
+            return await state(request).policies.publish(command)
+        except (RunRejected, ValidationError, ValueError):
+            raise HTTPException(422, "policy_publication_rejected") from None
+        except ProviderError:
+            raise HTTPException(502, "policy_provider_error") from None
+
+    @api.get("/api/precedents")
+    async def precedents(request: Request) -> list[Precedent]:
+        return await state(request).graph.precedents.list()
+
+    @api.post("/api/precedents/{precedent_id}/revoke")
+    async def revoke(request: Request, precedent_id: UUID) -> dict[str, bool]:
+        if not await state(request).graph.precedents.revoke(precedent_id):
+            raise HTTPException(404, "precedent_not_found")
+        return {"revoked": True}
+
+    @api.get("/api/precedents/export")
+    async def export(request: Request) -> Response:
+        body = "".join(
+            item.model_dump_json() + "\n"
+            for item in await state(request).graph.precedents.list()
+            if not item.revoked
+        )
+        return Response(
+            body,
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": 'attachment; filename="reviewed-candidates.jsonl"'},
+        )
 
     @api.get("/api/cases/{case_id}/events")
     async def stream_events(

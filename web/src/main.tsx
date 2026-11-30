@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { api, casePath, type CaseSummary, type Dossier, type Evidence, type Revision, type Span } from './api'
 import { ApprovalPanel } from './approval-panel'
 import { useTrace } from './use-trace'
+import { RevisionDiff, WorkbenchTools } from './workbench-tools'
 import './index.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } })
@@ -33,6 +34,8 @@ const eventLabel: Record<string, string> = {
   'fulfillment.completed': '履约动作已入账',
   'fulfillment.retry': '履约动作等待重试',
   'fulfillment.blocked': '履约动作已拦截',
+  'policy.affected': '新规影响当前案卷',
+  'precedent.saved': '人工判例已入库',
 }
 
 const errorLabel: Record<string, string> = {
@@ -54,9 +57,14 @@ const errorLabel: Record<string, string> = {
   chargeback: '收到拒付事件，案件已冻结',
   withdrawal: '申请已撤回',
   order_balance_exhausted: '订单剩余额度不足',
+  policy_change: '新规已生效，正在重新研判',
 }
 
 const errorText = (code: string) => code.split(',').map((part) => errorLabel[part] ?? part).join('、')
+const exclusion: Record<string, string> = {
+  superseded: '已废止', expired: '已过有效期', not_yet_effective: '尚未生效',
+  lower_priority: '优先级较低', outside_scope: '适用条件不符',
+}
 
 function money(cents: number) {
   const value = BigInt(cents)
@@ -112,14 +120,29 @@ function ActiveCase({ id }: { id: string }) {
           <div><dt>账本剩余</dt><dd>{money(data.limits.paid_cents - data.limits.refunded_cents)}</dd></div>
           <div><dt>条款上限</dt><dd>{proposal ? money(data.limits.policy_cap_cents) : '待研判'}</dd></div>
         </dl>
+        {proposal && <p className="ledger-stamp">
+          拆账校验 · 裁定时实付 {money(proposal.limits.paid_cents)} · 已退 {money(proposal.limits.refunded_cents)}
+        </p>}
         <section className="proposal">
           <div className="heading-row"><h3>退款建议</h3>{data.revision && <code>Revision {data.revision.rev_number}</code>}</div>
           {proposal ? <>
             <p className="refund" data-testid="proposed-refund">{money(proposal.refund_cents)}</p>
+            {proposal.compensation_cents > 0 && <p className="coupon-amount" data-testid="compensation">补偿券 {money(proposal.compensation_cents)}</p>}
             <p>{proposal.rationale}</p>
             <p className="evidence-offset">引用条款 <code>{proposal.clause_id}</code> · 规则版本 {data.revision?.policy_epoch}</p>
           </> : <p className="muted">运行研判后查看金额、依据与案卷版本。</p>}
         </section>
+        {data.revision && <section className="decision-chain" aria-label="裁定依据">
+          <h3>裁定依据</h3>
+          <ul>
+            {data.revision.applied_clauses.map((clause) => <li key={clause}><span className="decision-tag">采纳</span><code>{clause}</code></li>)}
+            {data.revision.rejected_clauses.map(({ clause_id, reason }) => <li key={clause_id}><span className="decision-tag secondary">排除</span><code>{clause_id}</code><span className="muted">{exclusion[reason] ?? reason}</span></li>)}
+          </ul>
+          {data.revision.used_precedents.map((card) => <article key={card.precedent_id} className="precedent-reference" data-testid="recalled-precedent">
+            <small>参考判例 · <code>{card.source_case_id}</code></small>
+            <p>{card.scenario_summary}</p>
+          </article>)}
+        </section>}
         {data.media_ids.length > 0 && <section className="media-grid" aria-label="视觉证据">
           {data.media_ids.map((mediaId) => {
             const result = data.visual_checks.find((item) => item.media_id === mediaId)
@@ -141,6 +164,7 @@ function ActiveCase({ id }: { id: string }) {
       </>}
     </main>
     <aside className="panel timeline" aria-label="运行时间线">
+      {data?.revision && <RevisionDiff revision={data.revision} />}
       {data && <ApprovalPanel dossier={data} />}
       <div className="heading-row"><h2>运行时间线</h2>
         <Button variant="outline" onClick={trace.toggle}>{trace.paused ? '恢复接收' : '暂停接收'}</Button>
@@ -158,6 +182,8 @@ function ActiveCase({ id }: { id: string }) {
             {event.detail.latency_ms !== undefined && event.detail.latency_ms !== null && ` · ${event.detail.latency_ms} ms`}
             {event.detail.raw_tokens && ` · ${event.detail.raw_tokens} → ${event.detail.compacted_tokens} tokens`}
             {event.detail.code && ` · ${errorText(event.detail.code)}`}</small>
+          {event.detail.raw_tokens && typeof event.detail.compacted_tokens === 'number' && <progress
+            aria-label="保留上下文比例" value={event.detail.compacted_tokens} max={event.detail.raw_tokens} />}
         </li>)}
       </ol>
     </aside>
@@ -178,12 +204,13 @@ function App() {
     <div className="workbench">
       <nav className="panel queue" aria-label="争议队列">
         <h2>争议队列</h2>
+        <WorkbenchTools active={active} />
         {cases.isPending && <p className="muted">正在加载案件</p>}
         {cases.isError && <p role="alert" className="error">案件加载失败 · {cases.error.message}</p>}
         {cases.data?.length === 0 && <p className="muted">暂无案件</p>}
         {cases.data?.map((item) => <button type="button" key={item.case_id} className="case-card"
           aria-pressed={item.case_id === active} onClick={() => setSelection(item.case_id)}>
-          <span className="card-meta"><code>{item.case_id}</code><span>{statusLabel[item.status]}</span></span>
+          <span className="card-meta"><code>{item.case_id}</code><span className="case-status" data-status={item.status}>{statusLabel[item.status]}</span></span>
           <strong>{item.title}</strong>
           <span className="card-meta">{domainLabel[item.domain_type]}<span>{money(item.requested_cents)}</span></span>
         </button>)}

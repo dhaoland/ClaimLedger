@@ -4,10 +4,8 @@ test('approval updates the dossier and a stale tab receives a conflict', async (
   await page.goto('/')
   await page.getByRole('button', { name: /附账单凭证的重复计收/ }).click()
   const run = page.getByRole('button', { name: '运行研判' })
-  if (await run.isVisible()) {
-    await run.click()
-    await expect(page.getByRole('button', { name: '批准裁定' })).toBeEnabled()
-  }
+  await run.click()
+  await expect(page.getByRole('button', { name: '批准裁定' })).toBeEnabled()
 
   const stale = await context.newPage()
   await stale.goto('/')

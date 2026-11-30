@@ -12,7 +12,7 @@ from claimledger.providers.replay import ReplayTransport, Transport
 from claimledger.providers.search import RoutedTransport
 from claimledger.settings import FIXTURES
 
-RECORDING = FIXTURES / "replay" / "m2-v1.json"
+RECORDING = FIXTURES / "replay" / "m4-v1.json"
 type ProviderMode = Literal["replay", "live"]
 
 

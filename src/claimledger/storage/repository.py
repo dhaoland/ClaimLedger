@@ -25,7 +25,7 @@ EVIDENCE_COLUMNS = "evidence_id, case_id, source_type, norm_text_utf8_lf, conten
 REVISION_COLUMNS = """
     revision_id, case_id, run_id, rev_number, policy_epoch, trigger_type, evidence_ids,
     applied_clauses, rejected_clauses, visual_checks, proposal_json AS proposal, created_at,
-    review_note, remember_precedent
+    review_note, remember_precedent, diff_from_prev, used_precedents
 """
 TRACE_COLUMNS = "span_id, case_id, run_id, seq, node_name, detail_json AS detail, created_at"
 

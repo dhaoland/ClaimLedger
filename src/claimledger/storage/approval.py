@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from claimledger.contracts import Contract, Proposal, Revision, RunRejected, TraceDetail
 from claimledger.execution import Cents, RefundLimits, check_refund
 from claimledger.execution.actions import ActionName, ActionPayload, hash_for, key_for
+from claimledger.storage.diff import proposal_diff
 from claimledger.storage.investigation import POLICY_LOCK, InvestigationRepository, epoch
 from claimledger.storage.repository import REVISION_COLUMNS, _append, _lock_case, lock_order
 
@@ -82,6 +83,7 @@ async def persist_override(
     original: Revision,
     proposal: Proposal,
     command: ApprovalRequest,
+    policy_epoch: int,
 ) -> Revision:
     row = await (
         await conn.execute(
@@ -89,19 +91,23 @@ async def persist_override(
             INSERT INTO case_revisions (
                 revision_id, case_id, run_id, rev_number, policy_epoch, trigger_type, evidence_ids,
                 applied_clauses, rejected_clauses, visual_checks, proposal_json,
-                review_note, remember_precedent
+                review_note, remember_precedent, diff_from_prev, used_precedents
             )
-            SELECT %s, case_id, %s, rev_number + 1, policy_epoch, 'manual_override', evidence_ids,
-                applied_clauses, rejected_clauses, visual_checks, %s, %s, %s
+            SELECT %s, case_id, %s, rev_number + 1, %s, 'manual_override', evidence_ids,
+                applied_clauses, rejected_clauses, visual_checks, %s, %s, %s, %s, used_precedents
             FROM case_revisions WHERE revision_id = %s
             RETURNING {REVISION_COLUMNS}
             """,
             (
                 uuid4(),
                 uuid4(),
+                policy_epoch,
                 Jsonb(proposal.model_dump(mode="json")),
                 command.note,
                 command.remember_precedent,
+                Jsonb(
+                    [change.model_dump(mode="json") for change in proposal_diff(original, proposal)]
+                ),
                 original.revision_id,
             ),
         )
@@ -129,7 +135,7 @@ class ApprovalService:
                 await conn.execute(
                     """
                     SELECT order_id, status, requested_cents, latest_revision_id,
-                        external_freeze_flag FROM dispute_cases WHERE case_id = %s
+                        external_freeze_flag, review_epoch FROM dispute_cases WHERE case_id = %s
                     """,
                     (case_id,),
                 )
@@ -149,7 +155,7 @@ class ApprovalService:
             ).fetchone()
             revision = Revision.model_validate(record)
             current = await epoch(conn)
-            if revision.policy_epoch != current:
+            if (case["review_epoch"] or revision.policy_epoch) != current:
                 raise ApprovalConflict("policy_changed")
             if command.decision == "reject":
                 await conn.execute(
@@ -164,7 +170,7 @@ class ApprovalService:
             await lock_order(conn, case["order_id"])
             proposal = await self.checked_proposal(conn, case, revision, command)
             if command.decision == "override":
-                revision = await persist_override(conn, revision, proposal, command)
+                revision = await persist_override(conn, revision, proposal, command, current)
             cursor = await conn.execute(
                 """
                 UPDATE dispute_cases

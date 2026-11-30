@@ -22,7 +22,8 @@ export function useTrace(caseId: string) {
       cursor.current = trace.seq
       setEvents((current) => [...current, trace])
       if (trace.node_name.startsWith('fulfillment.') || [
-        'revision.saved', 'run.held', 'run.started', 'review.approved', 'review.rejected', 'case.frozen',
+        'revision.saved', 'run.held', 'run.started', 'review.approved', 'review.rejected',
+        'case.frozen', 'policy.affected', 'precedent.saved',
       ].includes(trace.node_name)) {
         void client.invalidateQueries({ queryKey: ['dossier', caseId] })
         void client.invalidateQueries({ queryKey: ['cases'] })

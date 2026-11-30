@@ -17,7 +17,14 @@ from psycopg_pool import AsyncConnectionPool
 
 from claimledger.contracts import HeldRun, Revision
 from claimledger.evidence.media import VisualReading, load_media, media_url
-from claimledger.graphs.investigation import ADJUDICATE, PLAN, VISION, InvestigationGraph, canonical
+from claimledger.graphs.investigation import (
+    ADJUDICATE,
+    PLAN,
+    VISION,
+    WITH_PRECEDENT,
+    InvestigationGraph,
+    canonical,
+)
 from claimledger.mcp.client import McpClient
 from claimledger.providers.deepseek import MODEL, ChatProvider
 from claimledger.providers.replay import Operation, Wire, write_recording
@@ -25,7 +32,10 @@ from claimledger.providers.search import DIMENSIONS, SearchProvider
 from claimledger.retrieval.hybrid import HybridSearch
 from claimledger.retrieval.policies import PolicyTokenizer
 from claimledger.settings import database_url
+from claimledger.storage.approval import ApprovalRequest, ApprovalService
 from claimledger.storage.investigation import InvestigationRepository
+from claimledger.storage.policy_impact import IMPACT_PROMPT, PolicyImpactService, PublishPolicy
+from claimledger.storage.precedents import DEMO_NOTE, DISTILL_PROMPT
 from claimledger.storage.seed import seed_database
 
 
@@ -70,7 +80,9 @@ def plan(payload: Wire) -> Wire:
         return {"tool": "inspect_visual_evidence", "hypothesis": "先读取随案凭证的可见标识"}
     if "order_breakdown" not in collected:
         return {"tool": "order_breakdown", "hypothesis": "核对实付、已退与赠品状态"}
-    if payload["media_count"] and "shipment_identity" not in collected:
+    if (
+        payload["media_count"] or payload["domain"] == "goods"
+    ) and "shipment_identity" not in collected:
         return {"tool": "shipment_identity", "hypothesis": "通过台账比对凭证与出库或账单标识"}
     if "mismatch" in payload["visual_statuses"] and "buyer_risk" not in collected:
         return {"tool": "buyer_risk", "hypothesis": "标识存在冲突，核查外部争议事实"}
@@ -90,6 +102,8 @@ def adjudicate(payload: Wire) -> Wire:
     )
     if payload["clause_id"] == "C-102" and payload["correction"] is None:
         amount = payload["requested_cents"]
+    if payload.get("precedents"):
+        amount = min(amount, payload["precedents"][0]["refund_cents"])
     return {
         "refund_cents": amount,
         "compensation_cents": payload["compensation_cap"],
@@ -147,8 +161,25 @@ class CaptureTransport:
             prompt = json.loads(raw)
             if system == PLAN:
                 content = plan(prompt)
-            elif system == ADJUDICATE:
+            elif system in {ADJUDICATE, WITH_PRECEDENT}:
                 content = adjudicate(prompt)
+            elif system == IMPACT_PROMPT:
+                new = prompt["new"]
+                content = {
+                    "overrides": [
+                        item["clause_id"]
+                        for item in prompt["existing"]
+                        if "赠品" in item["text"] and "免扣" in new
+                    ],
+                    "rationale": "召回规则为目标批次豁免旧规的赠品扣减。",
+                }
+            elif system == DISTILL_PROMPT:
+                content = {
+                    "scenario_summary": (
+                        "同一服务期重复计费，账单含已履约项目，不重复退回已交付部分。"
+                    ),
+                    "ruling_principle": prompt["review_note"],
+                }
             else:
                 raise ValueError("unknown synthetic capture prompt")
             prompt_size = (len(raw.encode("utf-8")) + len(system)) // 4
@@ -177,7 +208,7 @@ class CaptureTransport:
         }
 
 
-async def capture(output: Path) -> None:
+async def capture(output: Path, milestone: int) -> None:
     transport = CaptureTransport()
     search = SearchProvider(transport)
     await seed_database(search, "replay")
@@ -201,6 +232,9 @@ async def capture(output: Path) -> None:
             "CL-1004": "unreadable_evidence",
             "CL-1005": 12000,
         }
+        if milestone >= 4:
+            cases.update({"CL-1006": 12000, "CL-1007": 12000})
+        revisions = {}
         for case_id, expected in cases.items():
             run_id = uuid4()
             result = await graph.run(await repo.begin(case_id, run_id), run_id)
@@ -211,14 +245,47 @@ async def capture(output: Path) -> None:
                 raise ValueError(f"{case_id}: expected {expected}, observed {observed}")
             if isinstance(result, HeldRun) and not result.visual_checks:
                 raise ValueError(f"{case_id}: expected provenance for visual hold")
+            if isinstance(result, Revision):
+                revisions[case_id] = result
+        if milestone >= 4:
+            policy = PolicyImpactService(repo, search, ChatProvider(transport), "replay")
+            report = await policy.publish(PublishPolicy())
+            assert report.affected_case_ids == ("CL-1001",)
+            run_id = uuid4()
+            proposal = await graph.run(
+                await repo.begin("CL-1001", run_id, trigger="policy_change"), run_id
+            )
+            assert isinstance(proposal, Revision), proposal
+            assert (proposal.proposal.refund_cents, proposal.proposal.compensation_cents) == (
+                42000,
+                3000,
+            )
+            manual = await ApprovalService(repo).review(
+                "CL-1006",
+                ApprovalRequest(
+                    expected_revision_id=revisions["CL-1006"].revision_id,
+                    decision="override",
+                    refund_cents=11000,
+                    note=DEMO_NOTE,
+                    remember_precedent=True,
+                ),
+            )
+            assert await graph.precedents.distill(manual.revision_id)
+            for case_id in ("CL-1007", "CL-1002", "CL-1005", "CL-1001"):
+                run_id = uuid4()
+                result = await graph.run(await repo.begin(case_id, run_id), run_id)
+                assert isinstance(result, Revision), result
+                if case_id == "CL-1007":
+                    assert result.used_precedents and result.proposal.refund_cents == 11000
     write_recording(output, "synthetic_baseline", transport.calls)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--milestone", type=int, choices=[4], default=4)
     args = parser.parse_args()
-    asyncio.run(capture(args.output))
+    asyncio.run(capture(args.output, args.milestone))
 
 
 if __name__ == "__main__":

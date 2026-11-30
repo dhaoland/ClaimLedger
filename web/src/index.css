@@ -122,6 +122,44 @@ mark { background: #ffefb8; color: inherit; border-radius: .15rem; }
 .trace-list small { color: #4f655c; overflow-wrap: anywhere; }
 .error { color: #9f2424; margin: .5rem 0; }
 
+.workbench { grid-template-columns: minmax(205px, .86fr) minmax(350px, 1.9fr) minmax(297px, 1.18fr); }
+.workbench-tools { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .9rem; border-bottom: 1px solid #d9e2de; }
+.workbench-tools button { min-height: 2rem; padding: .35rem .55rem; font-size: .75rem; }
+.case-status { padding: .05rem .4rem; border-radius: 1rem; background: #eef1f0; color: #334b42; }
+.case-status[data-status='review'] { background: #e3f2ec; color: #165942; }
+.case-status[data-status='held'], .case-status[data-status='stale'] { background: #fff0d9; color: #7a410f; }
+.case-status[data-status='executed'] { background: #edf1fb; color: #334d7a; }
+.ledger-stamp { margin-top: .55rem; color: #326252; font-size: .76rem; }
+.coupon-amount { color: #355e47; font-size: .95rem; font-weight: 650; }
+.decision-chain { margin-block: .9rem; padding: .7rem .9rem; border: 1px solid #e1e8e5; border-radius: .6rem; }
+.decision-chain h3, .revision-diff h3, .approval h3 { font-weight: 700; margin-bottom: .45rem; }
+.decision-chain li { display: flex; align-items: baseline; gap: .5rem; padding-block: .2rem; }
+.decision-tag { background: #e7f2ed; color: #225548; font-size: .75rem; padding: .12rem .4rem; border-radius: .26rem; }
+.decision-tag.secondary { background: #f0f2f2; color: #4f655c; }
+.precedent-reference, .precedent-record { margin-top: .7rem; padding: .75rem; background: #f4f6f5; border-radius: .4rem; }
+.precedent-reference small { color: #31594d; }
+.approval-controls .review-check { display: flex; align-items: center; gap: .4rem; }
+.review-check input { width: auto; }
+.revision-diff { margin-bottom: 1rem; }
+.diff-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+.diff-grid > strong { color: #4f655c; font-size: .76rem; margin-bottom: .15rem; }
+.diff-row { display: contents; }
+.diff-row > div { padding: .4rem; border-radius: .35rem; overflow-wrap: anywhere; font-size: .8rem; }
+.diff-row [data-side='before'] { background: #fbefed; color: #802a24; }
+.diff-row [data-side='after'] { background: #ecf5ee; color: #1f5a3f; }
+.diff-row small { display: block; margin-bottom: .15rem; }
+.trace-list { max-height: 48vh; }
+.trace-list progress { display: block; width: 100%; height: .35rem; accent-color: #287c64; margin-top: .35rem; }
+.precedent-dialog { width: min(36rem, 90vw); max-height: 80vh; margin: auto; padding: 1.25rem; border: 1px solid #d9e2de; border-radius: .85rem; color: #1e2a28; background: white; }
+.precedent-dialog::backdrop { background: rgb(18 36 31 / .55); }
+.precedent-dialog h2 { font-size: 1.15rem; font-weight: 700; }
+.precedent-record p { margin: .35rem 0; }
+.export-link { display: inline-block; margin-top: 1rem; color: #214e44; text-decoration: underline; }
+
+@media (min-width: 981px) {
+  .workbench > .panel { max-height: calc(100dvh - 6.5rem); overflow: auto; scrollbar-width: thin; }
+}
+
 @media (max-width: 980px) {
   .masthead { padding-inline: 1rem; }
   .workbench { grid-template-columns: minmax(215px, 1fr) minmax(340px, 2fr); padding-inline: 1rem; }

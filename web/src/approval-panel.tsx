@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api, ApiError, casePath, type Dossier } from './api'
 
@@ -10,17 +10,37 @@ const actions: Record<string, string> = {
 }
 const statuses: Record<string, string> = { queued: '已排队', retry: '等待重试', succeeded: '已完成', blocked: '已拦截' }
 
+type Draft = { note: string; refund: string; coupon: string; expected?: string; remember: boolean }
+
+function loadDraft(key: string): Draft | undefined {
+  const raw = sessionStorage.getItem(key)
+  try { return raw ? JSON.parse(raw) as Draft : undefined } catch { return undefined }
+}
+
+function parseCents(input: string) {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(input.trim())
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : NaN
+}
+
 export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
   const cache = useQueryClient()
   const id = dossier.case.case_id
-  const [note, setNote] = useState('')
-  const [refund, setRefund] = useState('')
+  const key = `claimledger-review-${id}`
+  const [initial] = useState(() => loadDraft(key))
+  const [note, setNote] = useState(initial?.note ?? '')
+  const [refund, setRefund] = useState(initial?.refund ?? '')
+  const [coupon, setCoupon] = useState(initial?.coupon ?? '')
+  const [remember, setRemember] = useState(initial?.remember ?? false)
   const [error, setError] = useState('')
-  const [editing, setEditing] = useState(false)
-  const [expected, setExpected] = useState<string>()
+  const [editing, setEditing] = useState(Boolean(initial))
+  const [expected, setExpected] = useState(initial?.expected)
+  useEffect(() => {
+    if (editing) sessionStorage.setItem(key, JSON.stringify({ note, refund, coupon, expected, remember }))
+    else sessionStorage.removeItem(key)
+  }, [key, note, refund, coupon, expected, editing, remember])
   const revision = dossier.revision
   const review = useMutation({
-    mutationFn: ({ decision, cents }: { decision: Decision; cents?: number }) => api<Dossier>(
+    mutationFn: ({ decision, cents, compensation }: { decision: Decision; cents?: number; compensation?: number }) => api<Dossier>(
       `${casePath(id)}/approval`,
       {
         method: 'POST',
@@ -29,6 +49,8 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
           expected_revision_id: expected ?? revision?.revision_id,
           decision,
           refund_cents: cents,
+          compensation_cents: compensation,
+          remember_precedent: decision === 'override' && remember,
           note,
         }),
       },
@@ -38,6 +60,8 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
       setEditing(false)
       setNote('')
       setRefund('')
+      setCoupon('')
+      setRemember(false)
       setExpected(undefined)
       setError('')
       void cache.invalidateQueries({ queryKey: ['cases'] })
@@ -56,13 +80,13 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
   const pending = dossier.case.status === 'review'
   const changed = expected !== undefined && expected !== revision.revision_id
   const submitEdit = () => {
-    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(refund.trim())
-    const cents = match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : NaN
-    if (!Number.isSafeInteger(cents) || !note.trim()) {
-      setError('请填写有效的退款金额和改判理由。')
+    const cents = parseCents(refund)
+    const compensation = parseCents(coupon)
+    if (!Number.isSafeInteger(cents) || !Number.isSafeInteger(compensation) || !note.trim()) {
+      setError('请填写有效的退款、补偿金额和改判理由。')
       return
     }
-    review.mutate({ decision: 'override', cents })
+    review.mutate({ decision: 'override', cents, compensation })
   }
   return <section className="approval" aria-label="人工审批">
     <h3>人工审批</h3>
@@ -73,18 +97,22 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
       {changed && <Button variant="outline" onClick={() => setExpected(revision.revision_id)}>采用当前版本审阅</Button>}
       {editing ? <>
         <label>退款金额（元）<input value={refund} inputMode="decimal" onChange={(event) => setRefund(event.target.value)} /></label>
+        <label>补偿金额（元）<input value={coupon} inputMode="decimal" onChange={(event) => setCoupon(event.target.value)} /></label>
         <label>改判理由<textarea value={note} onChange={(event) => setNote(event.target.value)} /></label>
+        <label className="review-check"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />沉淀判例并加入候选样本</label>
         <Button disabled={review.isPending || changed} onClick={submitEdit}>批准人工改判</Button>
       </> : <>
         <Button disabled={review.isPending} onClick={() => review.mutate({ decision: 'approve' })}>批准裁定</Button>
         <Button variant="outline" disabled={review.isPending} onClick={() => {
           setExpected(revision.revision_id)
           setRefund((revision.proposal.refund_cents / 100).toFixed(2))
+          setCoupon((revision.proposal.compensation_cents / 100).toFixed(2))
           setEditing(true)
         }}>调整裁定</Button>
         <Button variant="outline" disabled={review.isPending} onClick={() => review.mutate({ decision: 'reject' })}>驳回升级</Button>
       </>}
     </div>}
+    {!pending && editing && note && <details><summary>未提交草稿</summary><p>{note}</p></details>}
     {dossier.actions.length > 0 && <ul className="action-list" aria-label="履约回执">
       {dossier.actions.map((action) => <li key={action.action_key}>
         <span>{actions[action.tool_name] ?? action.tool_name}</span>

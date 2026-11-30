@@ -1,0 +1,6 @@
+[
+  {"media_id":"a450f019","kind":"label","lines":["MODEL CL-X20","BATCH 2026-11-B4","SN CX20-0017"]},
+  {"media_id":"d9a338cb","kind":"label","lines":["MODEL CL-X20","BATCH 2025-07-X9","SN CX20-3502"]},
+  {"media_id":"5c11d427","kind":"label","lines":["MODEL CL-X20","BATCH 2026-11-B4","SN CX20-0031"],"glare":true},
+  {"media_id":"1a0b7e26","kind":"receipt","lines":["BILL NO SUB-1105","PAID CNY 150.00","CYCLE NOV 2026"]}
+]

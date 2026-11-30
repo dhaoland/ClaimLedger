@@ -7,17 +7,25 @@ import { useTrace } from './use-trace'
 import './index.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } })
-const statusLabel = { open: '待研判', review: '待复核' }
+const statusLabel: Record<CaseSummary['status'], string> = {
+  open: '待研判', investigating: '取证中', held: '待人工调查', review: '待审批',
+  stale: '待重新研判', approved: '已批准', rejected: '已驳回', executing: '履约中', executed: '已履约',
+}
 const domainLabel = { goods: '实物售后', billing: '订阅账单' }
 const connectionLabel = { connecting: '连接中', connected: '已连接', retrying: '正在重连', paused: '已暂停' }
 const eventLabel: Record<string, string> = {
   'run.started': '开始研判',
-  'case.loaded': '已读取案卷与现行条款',
-  'provider.completed': '模型已返回建议',
+  'case.loaded': '已读取案卷',
+  'provider.completed': '模型已返回',
   'guard.accepted': '两项金额校验通过',
   'revision.saved': '案卷版本已保存',
   'run.rejected': '校验拦截',
   'run.failed': '研判失败',
+  'tool.completed': '取证工具完成',
+  'context.prepared': '已编排上下文',
+  'search.completed': '条款检索完成',
+  'guard.repair': '触发护栏自修',
+  'run.held': '已挂起待人工调查',
 }
 
 const errorLabel: Record<string, string> = {
@@ -31,6 +39,11 @@ const errorLabel: Record<string, string> = {
   inputs_changed: '研判期间条款或金额发生变化',
   provider_error: '模型服务或回放请求失败',
   internal_error: '研判遇到内部错误',
+  identity_mismatch: '凭证标识与台账错配',
+  unreadable_evidence: '凭证不可读，证据不足',
+  step_budget_exhausted: '调查步数预算已用尽',
+  review_limit: '超过自动研判额度',
+  case_not_available: '案件当前无法运行研判',
 }
 
 const errorText = (code: string) => code.split(',').map((part) => errorLabel[part] ?? part).join('、')
@@ -55,7 +68,9 @@ function ActiveCase({ id }: { id: string }) {
   const dossier = useQuery({ queryKey: ['dossier', id], queryFn: () => api<Dossier>(casePath(id)) })
   const trace = useTrace(id)
   const run = useMutation({
-    mutationFn: () => api<Revision>(`${casePath(id)}/runs`, { method: 'POST' }),
+    mutationFn: (resume: string | null) => api<Revision>(
+      `${casePath(id)}/runs${resume ? `?resume=${encodeURIComponent(resume)}` : ''}`, { method: 'POST' },
+    ),
     onSuccess: async () => {
       await Promise.all([
         cache.invalidateQueries({ queryKey: ['dossier', id] }),
@@ -74,14 +89,17 @@ function ActiveCase({ id }: { id: string }) {
         <div className="heading-row">
           <div><p className="case-reference"><code>{data.case.case_id}</code> <span>{domainLabel[data.case.domain_type]}</span></p>
             <h2>{data.case.title}</h2></div>
-          <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '研判中…' : '运行研判'}</Button>
+          <Button onClick={() => run.mutate(data.case.status === 'held' ? data.active_run_id : null)} disabled={run.isPending || data.case.status === 'investigating'}>
+            {run.isPending ? '研判中…' : data.case.status === 'held' ? '重新检查证据' : '运行研判'}
+          </Button>
         </div>
         <p className="claim">{data.case.customer_claim}</p>
         {run.isError && <p role="alert" className="error">{errorText(run.error.message)}</p>}
+        {data.case.hold_reason && <p role="alert" className="error" data-testid="hold-reason">{errorText(data.case.hold_reason)}</p>}
         <dl className="money-grid">
           <div><dt>客户申请</dt><dd>{money(data.case.requested_cents)}</dd></div>
           <div><dt>账本剩余</dt><dd>{money(data.limits.paid_cents - data.limits.refunded_cents)}</dd></div>
-          <div><dt>条款上限</dt><dd>{money(data.limits.policy_cap_cents)}</dd></div>
+          <div><dt>条款上限</dt><dd>{proposal ? money(data.limits.policy_cap_cents) : '待研判'}</dd></div>
         </dl>
         <section className="proposal">
           <div className="heading-row"><h3>退款建议</h3>{data.revision && <code>Revision {data.revision.rev_number}</code>}</div>
@@ -91,6 +109,20 @@ function ActiveCase({ id }: { id: string }) {
             <p className="evidence-offset">引用条款 <code>{proposal.clause_id}</code> · 规则版本 {data.revision?.policy_epoch}</p>
           </> : <p className="muted">运行研判后查看金额、依据与案卷版本。</p>}
         </section>
+        {data.media_ids.length > 0 && <section className="media-grid" aria-label="视觉证据">
+          {data.media_ids.map((mediaId) => {
+            const result = data.visual_checks.find((item) => item.media_id === mediaId)
+            return <figure className="visual-card" key={mediaId}>
+              <img src={`/api${casePath(id)}/media/${encodeURIComponent(mediaId)}`} alt="随案凭证" />
+              <figcaption>
+                <strong>{result ? { matched: '凭证与台账吻合', mismatch: '凭证与台账错配', unreadable: '凭证不可读' }[result.status] : '待核验'}</strong>
+                {result && Object.entries(result.extracted).map(([field, value]) => <div key={field}>
+                  <code>{field}</code> · {value}{result.compared[field] && result.compared[field] !== value ? `（台账 ${result.compared[field]}）` : ''}
+                </div>)}
+              </figcaption>
+            </figure>
+          })}
+        </section>}
         <section className="evidence-list" aria-label="原始证据">
           <h3>原始证据</h3>
           {data.evidence.map((item) => <EvidenceCard key={`${item.evidence_id}/${data.revision?.revision_id ?? ''}`} item={item} citation={proposal?.citation} />)}
@@ -109,6 +141,10 @@ function ActiveCase({ id }: { id: string }) {
           <small>{new Date(event.created_at).toLocaleTimeString('zh-CN')} · {event.run_id.slice(0, 8)}
             {event.detail.mode && ` · ${event.detail.mode === 'replay' ? 'Replay' : 'Live'}`}
             {event.detail.usage && ` · ${event.detail.usage.total_tokens} tokens`}
+            {event.detail.thinking_mode && ` · ${event.detail.thinking_mode}`}
+            {event.detail.tool_name && ` · ${event.detail.tool_name}`}
+            {event.detail.latency_ms !== undefined && event.detail.latency_ms !== null && ` · ${event.detail.latency_ms} ms`}
+            {event.detail.raw_tokens && ` · ${event.detail.raw_tokens} → ${event.detail.compacted_tokens} tokens`}
             {event.detail.code && ` · ${errorText(event.detail.code)}`}</small>
         </li>)}
       </ol>

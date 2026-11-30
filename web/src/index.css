@@ -1,5 +1,31 @@
 @import 'tailwindcss';
 
+.media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-block: 16px;
+}
+
+.visual-card {
+  border: 1px solid #d9e2de;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.visual-card img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  background: #30373b;
+}
+
+.visual-card figcaption {
+  padding: 10px 12px;
+  font-size: 0.85rem;
+}
+
 @theme inline {
   --color-background: #f1f4f3;
   --color-foreground: #1e2a28;

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Required, TypedDict
+from typing import Protocol, Required, TypedDict
 from uuid import UUID
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 from claimledger.contracts import (
+    EventName,
     Proposal,
     ProposalDraft,
     Revision,
@@ -21,8 +22,14 @@ from claimledger.execution import check_refund
 from claimledger.providers.deepseek import ChatProvider, chat_request
 from claimledger.providers.replay import Wire
 
-if TYPE_CHECKING:
-    from claimledger.storage.repository import Repository
+
+class LegacyRepository(Protocol):
+    async def run_input(self, case_id: str) -> RunInput: ...
+    async def append(
+        self, case_id: str, run_id: UUID, name: EventName, detail: TraceDetail | None = None
+    ) -> None: ...
+    async def save_revision(self, run: RunInput, run_id: UUID, proposal: Proposal) -> Revision: ...
+
 
 SYSTEM = (
     "Return a JSON object with refund_cents (integer), clause_id, quote, and rationale. "
@@ -86,7 +93,7 @@ class RunState(TypedDict, total=False):
 class DemoGraph:
     def __init__(
         self,
-        repository: Repository,
+        repository: LegacyRepository,
         provider: ChatProvider,
         checkpointer: BaseCheckpointSaver,
     ) -> None:

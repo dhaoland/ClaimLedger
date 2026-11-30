@@ -77,14 +77,17 @@ def write_recording(
     origin: Literal["synthetic_baseline", "sanitized_live_smoke"],
     calls: Iterable[tuple[Operation, Wire, Wire]],
 ) -> None:
-    entries = [
-        Entry(
+    entries: dict[str, Entry] = {}
+    for operation, request, response in calls:
+        entry = Entry(
             operation=operation,
             request_sha256=request_key(operation, request),
             response_sha256=fingerprint(response),
             response=response,
         )
-        for operation, request, response in calls
-    ]
-    recording = Recording(version=FORMAT_VERSION, origin=origin, entries=entries)
+        previous = entries.get(entry.request_sha256)
+        if previous is not None and previous.response_sha256 != entry.response_sha256:
+            raise ReplayError("conflicting replay responses for the same provider request")
+        entries[entry.request_sha256] = entry
+    recording = Recording(version=FORMAT_VERSION, origin=origin, entries=list(entries.values()))
     path.write_text(recording.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")

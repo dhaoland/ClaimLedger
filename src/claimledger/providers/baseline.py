@@ -30,7 +30,10 @@ def baseline_calls() -> Iterator[tuple[Operation, Wire, Wire]]:
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": proposal.model_dump_json()},
+                        "message": {
+                            "role": "assistant",
+                            "content": proposal.model_dump_json(exclude={"compensation_cents"}),
+                        },
                         "finish_reason": "stop",
                         "logprobs": None,
                     }

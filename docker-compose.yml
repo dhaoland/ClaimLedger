@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_USER: claimledger
       POSTGRES_DB: claimledger
-      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-claimledger-local}
       POSTGRES_INITDB_ARGS: --encoding=UTF8
     volumes:
       - postgres:/var/lib/postgresql/data
@@ -13,16 +13,35 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-  app:
+    networks: [data]
+  mcp-read:
     build: .
+    image: claimledger-local
+    command: ["uvicorn", "claimledger.mcp.read:app", "--host", "0.0.0.0", "--port", "8461"]
     depends_on:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://claimledger@db/claimledger
+      EVIDENCE_DATABASE_URL: postgresql://claimledger_evidence:${EVIDENCE_DATABASE_PASSWORD:-claimledger-reader-local}@db/claimledger
+    networks: [data, evidence]
+  app:
+    build: .
+    image: claimledger-local
+    depends_on:
+      db:
+        condition: service_healthy
+      mcp-read:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://claimledger:${POSTGRES_PASSWORD:-claimledger-local}@db/claimledger
+      EVIDENCE_DATABASE_PASSWORD: ${EVIDENCE_DATABASE_PASSWORD:-claimledger-reader-local}
+      EVIDENCE_MCP_URL: http://mcp-read:8461/mcp
       CLAIMLEDGER_PROVIDER: ${CLAIMLEDGER_PROVIDER:-auto}
+      CLAIMLEDGER_LIVE_REQUEST_LIMIT: ${CLAIMLEDGER_LIVE_REQUEST_LIMIT:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
     ports:
       - "127.0.0.1:${CLAIMLEDGER_PORT:-8460}:8460"
     healthcheck:
@@ -30,6 +49,14 @@ services:
       interval: 3s
       timeout: 3s
       retries: 30
+    networks: [data, evidence, edge]
 
 volumes:
   postgres:
+
+networks:
+  data:
+    internal: true
+  evidence:
+    internal: true
+  edge:

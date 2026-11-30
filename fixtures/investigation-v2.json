@@ -1,0 +1,20 @@
+{
+  "orders": {
+    "ORDER-1001": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0017","category":"coffee","gift_opened":true},
+    "ORDER-1002": {"category":"duplicate_charge","bill_number":"SUB-1002"},
+    "ORDER-1003": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0028","category":"coffee","gift_opened":true},
+    "ORDER-1004": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0031","category":"coffee","gift_opened":true},
+    "ORDER-1005": {"category":"duplicate_charge","bill_number":"SUB-1105"}
+  },
+  "media": {
+    "CL-1001":["a450f019"],
+    "CL-1003":["d9a338cb"],
+    "CL-1004":["5c11d427"],
+    "CL-1005":["1a0b7e26"]
+  },
+  "cases": [
+    {"case_id":"CL-1003","order_id":"ORDER-1003","domain_type":"goods","title":"凭证与订单错配","customer_claim":"咖啡机漏水，附机身铭牌，申请退 420 元。","requested_cents":42000,"paid_cents":42000,"refunded_cents":0,"item_name":"咖啡机"},
+    {"case_id":"CL-1004","order_id":"ORDER-1004","domain_type":"goods","title":"反光铭牌争议","customer_claim":"咖啡机漏水，附机身标签，申请退 420 元。","requested_cents":42000,"paid_cents":42000,"refunded_cents":0,"item_name":"咖啡机"},
+    {"case_id":"CL-1005","order_id":"ORDER-1005","domain_type":"billing","title":"附账单凭证的重复计收","customer_claim":"该账单重复扣款，附支付单据，申请退 120 元。","requested_cents":12000,"paid_cents":15000,"refunded_cents":3000,"item_name":"线上服务订阅"}
+  ]
+}

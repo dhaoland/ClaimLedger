@@ -1,6 +1,6 @@
 # ClaimLedger
 
-ClaimLedger is a dispute review workbench for tracing refund recommendations to ledger facts and immutable policy evidence. The first milestone runs two synthetic cases end to end. The goods case proposes ¥385 against a ¥420 payment and a ¥385 clause cap. The billing case has no media or product code and proposes ¥120 after a ¥30 partial refund on a ¥150 payment.
+ClaimLedger traces dispute recommendations to ledger facts and immutable policy evidence. The demo includes verified, mismatched, and unreadable receipts as well as a text-only billing dispute. The goods case proposes ¥385 against a ¥420 payment. The text-only billing case proposes ¥120 after a ¥30 partial refund on a ¥150 payment.
 
 ## Run locally
 
@@ -12,7 +12,7 @@ docker compose up -d --build --wait
 
 Open [http://127.0.0.1:8460](http://127.0.0.1:8460) and select **运行研判**. The case shows its latest recommendation, the cited source text, and the persisted event timeline. Use **暂停接收** and **恢复接收** to exercise event catch-up.
 
-The app upgrades the database and inserts the versioned seed on every startup. Its PostgreSQL volume survives ordinary stops. With an empty `DEEPSEEK_API_KEY`, `CLAIMLEDGER_PROVIDER=auto` selects the synthetic replay fixture. A configured key selects Live in auto mode. See `.env.example` for optional overrides.
+The app upgrades the database and seeds policies and cases idempotently. The PostgreSQL volume survives ordinary stops. Auto mode uses Replay unless both `DEEPSEEK_API_KEY` and `EMBEDDING_API_KEY` are configured. See `.env.example` for local settings. For an existing M1 volume, configure password authentication for network clients and set the database password before starting the updated services.
 
 ## Verify the milestone
 
@@ -23,7 +23,7 @@ uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run pyright
-uv run pytest -m m1
+CLAIMLEDGER_TEST_URL=http://127.0.0.1:8460 uv run pytest -m 'm1 or m2'
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web typecheck
 pnpm --dir web build

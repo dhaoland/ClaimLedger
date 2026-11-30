@@ -1,10 +1,18 @@
 import asyncio
+import os
 from pathlib import Path
 from typing import Literal
+
+from psycopg import AsyncConnection, sql
+from psycopg.types.json import Jsonb
 
 from claimledger.contracts import CaseSummary, Contract, RunInput
 from claimledger.evidence import EvidenceItem, content_hash, normalize_text
 from claimledger.execution import Cents, RefundLimits
+from claimledger.providers.runtime import ProviderMode, provider
+from claimledger.providers.search import SearchProvider
+from claimledger.retrieval.hybrid import vector_text
+from claimledger.retrieval.policies import PolicyTokenizer, load_policies
 from claimledger.settings import FIXTURES, database_url
 
 
@@ -69,56 +77,128 @@ def load_seed(path: Path = FIXTURES / "seed-v1.json") -> Seed:
     return Seed.model_validate_json(path.read_bytes())
 
 
-async def seed_database() -> None:
-    from psycopg import AsyncConnection
-    from psycopg.types.json import Jsonb
+class OrderSeed(Contract):
+    case_id: str
+    order_id: str
+    domain_type: Literal["goods", "billing"]
+    title: str
+    customer_claim: str
+    requested_cents: Cents
+    paid_cents: Cents
+    refunded_cents: Cents
+    item_name: str
 
-    seed = load_seed()
+
+class InvestigationSeed(Contract):
+    orders: dict[str, dict[str, object]]
+    media: dict[str, list[str]]
+    cases: list[OrderSeed]
+
+
+async def seed_database(search: SearchProvider, mode: ProviderMode) -> None:
+    initial = load_seed()
+    expanded = InvestigationSeed.model_validate_json(
+        (FIXTURES / "investigation-v2.json").read_bytes()
+    )
+    policies = load_policies()
+    tokenizer = PolicyTokenizer(
+        [item.clause_id for item in policies]
+        + [str(item["batch_code"]) for item in expanded.orders.values() if "batch_code" in item]
+    )
     async with await AsyncConnection.connect(database_url()) as conn:
-        for record in seed.cases:
-            run = record.run_input()
-            version = seed.version
-            items = [{"name": record.item_name}]
-            if record.batch_code is not None:
-                items[0]["batch_code"] = record.batch_code
+        evidence_password = os.getenv("EVIDENCE_DATABASE_PASSWORD")
+        if evidence_password:
+            await conn.execute(
+                sql.SQL("ALTER ROLE claimledger_evidence LOGIN PASSWORD {}").format(
+                    sql.Literal(evidence_password)
+                )
+            )
+        existing = dict(
+            await (
+                await conn.execute("SELECT clause_id, embedding_origin FROM policy_clauses")
+            ).fetchall()
+        )
+        pending = [item for item in policies if existing.get(item.clause_id) != mode]
+        if pending:
+            vectors = await search.embed([item.search_text for item in pending])
+            for item, vector in zip(pending, vectors, strict=True):
+                await conn.execute(
+                    """
+                    INSERT INTO policy_clauses (
+                        clause_id, doc_id, policy_epoch, status, specificity_tier, effective_from,
+                        effective_to, parent_context, norm_content, refund_cap_cents, scope_json,
+                        tokens_json, embedding, embedding_origin, seed_version
+                    ) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, 2)
+                    ON CONFLICT (clause_id) DO UPDATE SET
+                        doc_id = EXCLUDED.doc_id, scope_json = EXCLUDED.scope_json,
+                        tokens_json = EXCLUDED.tokens_json,
+                        parent_context = EXCLUDED.parent_context,
+                        norm_content = EXCLUDED.norm_content, embedding = EXCLUDED.embedding,
+                        embedding_origin = EXCLUDED.embedding_origin
+                    WHERE policy_clauses.policy_epoch = 1
+                    """,
+                    (
+                        item.clause_id,
+                        item.doc_id,
+                        item.status,
+                        item.specificity_tier,
+                        item.effective_from,
+                        item.effective_to,
+                        item.parent_context,
+                        item.norm_content,
+                        item.refund_cap_cents,
+                        Jsonb(item.stored_scope),
+                        Jsonb(tokenizer.tokens(item.search_text)),
+                        vector_text(vector),
+                        mode,
+                    ),
+                )
+        for record in [*initial.cases, *expanded.cases]:
+            identity = expanded.orders[record.order_id]
+            first = {
+                "kind": "billing_posted" if record.domain_type == "billing" else "delivered",
+                "at": "2026-11-08",
+                "description": "客观签收或记账记录已落库。",
+            }
+            timeline = [
+                first,
+                *[
+                    {
+                        "kind": "audit_observation",
+                        "sequence": index,
+                        "at": "2026-11-09",
+                        "description": "物流或账单事件已复核，关联编号仅用于内部台账追溯。",
+                    }
+                    for index in range(20 if record.case_id == "CL-1001" else 2)
+                ],
+            ]
             await conn.execute(
                 """
-                INSERT INTO orders (order_id, paid_cents, refunded_cents, items_json, seed_version)
-                VALUES (%s, %s, %s, %s, %s) ON CONFLICT (order_id) DO NOTHING
-            """,
+                INSERT INTO orders (
+                    order_id, paid_cents, refunded_cents, items_json, timeline_events, seed_version
+                ) VALUES (%s, %s, %s, %s, %s, 2)
+                ON CONFLICT (order_id) DO UPDATE SET items_json = EXCLUDED.items_json,
+                    timeline_events = EXCLUDED.timeline_events, seed_version = 2
+                WHERE orders.seed_version = 1
+                """,
                 (
                     record.order_id,
-                    run.limits.paid_cents,
-                    run.limits.refunded_cents,
-                    Jsonb(items),
-                    version,
-                ),
-            )
-            await conn.execute(
-                """
-                INSERT INTO policy_clauses (
-                    clause_id, doc_id, policy_epoch, status, specificity_tier, effective_from,
-                    parent_context, norm_content, refund_cap_cents, seed_version
-                ) VALUES (%s, %s, %s, 'active', 1, '2025-01-01T00:00:00Z', %s, %s, %s, %s)
-                ON CONFLICT (clause_id) DO NOTHING
-            """,
-                (
-                    record.clause_id,
-                    f"POLICY-{record.domain_type}",
-                    run.policy_epoch,
-                    record.title,
-                    run.policy_evidence.norm_text_utf8_lf,
-                    run.limits.policy_cap_cents,
-                    version,
+                    record.paid_cents,
+                    record.refunded_cents,
+                    Jsonb([{"name": record.item_name, **identity}]),
+                    Jsonb(timeline),
                 ),
             )
             await conn.execute(
                 """
                 INSERT INTO dispute_cases (
                     case_id, order_id, domain_type, title, customer_claim, requested_cents,
-                    demo_clause_id, seed_version
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (case_id) DO NOTHING
-            """,
+                    media_refs, seed_version
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, 2)
+                ON CONFLICT (case_id) DO UPDATE SET
+                    media_refs = EXCLUDED.media_refs, seed_version = 2
+                WHERE dispute_cases.seed_version = 1
+                """,
                 (
                     record.case_id,
                     record.order_id,
@@ -126,30 +206,35 @@ async def seed_database() -> None:
                     record.title,
                     record.customer_claim,
                     record.requested_cents,
-                    record.clause_id,
-                    version,
+                    Jsonb(expanded.media.get(record.case_id, [])),
                 ),
             )
-            for item in (run.policy_evidence, record.evidence("TOOL")):
-                metadata = {"clause_id": record.clause_id} if item.source_type == "POLICY" else {}
+        for record in initial.cases:
+            for item in (record.evidence("POLICY"), record.evidence("TOOL")):
                 await conn.execute(
                     """
                     INSERT INTO evidence_items (
                         evidence_id, case_id, source_type, norm_text_utf8_lf, content_hash,
                         meta_json, seed_version
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (evidence_id) DO NOTHING
-                """,
+                    ) VALUES (%s, %s, %s, %s, %s, %s, 1) ON CONFLICT (evidence_id) DO NOTHING
+                    """,
                     (
                         item.evidence_id,
                         item.case_id,
                         item.source_type,
                         item.norm_text_utf8_lf,
                         item.content_hash,
-                        Jsonb(metadata),
-                        version,
+                        Jsonb(
+                            {"clause_id": record.clause_id} if item.source_type == "POLICY" else {}
+                        ),
                     ),
                 )
 
 
+async def main() -> None:
+    async with provider() as (mode, transport):
+        await seed_database(SearchProvider(transport), mode)
+
+
 if __name__ == "__main__":
-    asyncio.run(seed_database())
+    asyncio.run(main())

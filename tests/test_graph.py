@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -11,15 +11,12 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from claimledger.contracts import Proposal, Revision, RunInput, RunRejected
-from claimledger.graphs.demo import DemoGraph
+from claimledger.graphs.demo import DemoGraph, LegacyRepository
 from claimledger.providers.baseline import baseline_calls
 from claimledger.providers.deepseek import ChatProvider
 from claimledger.providers.replay import ReplayTransport, write_recording
 from claimledger.settings import FIXTURES
 from claimledger.storage.seed import load_seed
-
-if TYPE_CHECKING:
-    from claimledger.storage.repository import Repository
 
 pytestmark = pytest.mark.m1
 
@@ -62,7 +59,7 @@ def test_graph_runs_the_same_guard_with_either_replay_outcome(
             recording = tmp_path / "over-limit.json"
             write_recording(recording, "synthetic_baseline", [(operation, request, response)])
         graph = DemoGraph(
-            cast("Repository", repository),
+            cast("LegacyRepository", repository),
             ChatProvider(ReplayTransport(recording)),
             InMemorySaver(),
         )

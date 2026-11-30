@@ -10,11 +10,15 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.15,<2",
     "fastapi>=0.116,<1",
+    "jieba==0.42.1",
     "langgraph>=1,<2",
     "langgraph-checkpoint-postgres>=3,<4",
+    "mcp==1.26.0",
     "openai>=2,<3",
+    "pillow>=11,<13",
     "psycopg[binary,pool]>=3.2,<4",
     "pydantic>=2.11,<3",
+    "rank-bm25==0.2.2",
     "sqlalchemy>=2,<3",
     "uvicorn>=0.34,<1",
 ]
@@ -39,5 +43,6 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "m1: offline contracts and optional PostgreSQL integration",
+    "m2: investigation, evidence MCP, and policy retrieval",
     "live_smoke: opt-in calls to the configured DeepSeek endpoint",
 ]

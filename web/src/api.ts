@@ -5,7 +5,8 @@ export interface CaseSummary {
   title: string
   customer_claim: string
   requested_cents: number
-  status: 'open' | 'review'
+  status: 'open' | 'investigating' | 'held' | 'review' | 'stale' | 'approved' | 'rejected' | 'executing' | 'executed'
+  hold_reason: string | null
 }
 
 export interface Limits {
@@ -33,7 +34,16 @@ export interface Revision {
   rev_number: number
   run_id: string
   policy_epoch: number
-  proposal: { refund_cents: number; rationale: string; clause_id: string; citation: Span; limits: Limits }
+  applied_clauses: string[]
+  rejected_clauses: { clause_id: string; reason: string }[]
+  proposal: { refund_cents: number; compensation_cents: number; rationale: string; clause_id: string; citation: Span; limits: Limits }
+}
+
+export interface VisualCheck {
+  media_id: string
+  status: 'matched' | 'mismatch' | 'unreadable'
+  extracted: Record<string, string>
+  compared: Record<string, string | null>
 }
 
 export interface Dossier {
@@ -41,13 +51,25 @@ export interface Dossier {
   limits: Limits
   evidence: Evidence[]
   revision: Revision | null
+  media_ids: string[]
+  visual_checks: VisualCheck[]
+  active_run_id: string | null
 }
 
 export interface TraceEvent {
   run_id: string
   seq: number
   node_name: string
-  detail: { mode?: string; code?: string; usage?: { total_tokens: number } }
+  detail: {
+    mode?: string
+    code?: string
+    usage?: { total_tokens: number }
+    thinking_mode?: string
+    tool_name?: string
+    raw_tokens?: number
+    compacted_tokens?: number
+    latency_ms?: number
+  }
   created_at: string
 }
 

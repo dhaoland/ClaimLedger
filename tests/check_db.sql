@@ -16,11 +16,17 @@ BEGIN
         'checkpoint_writes'
     );
     IF business_count <> 8 THEN RAISE EXCEPTION 'business table count: %', business_count; END IF;
-    IF (SELECT count(*) FROM dispute_cases) <> 2
-        OR (SELECT count(*) FROM orders) <> 2
-        OR (SELECT count(*) FROM policy_clauses) <> 2
-        OR (SELECT count(*) FROM evidence_items) <> 4 THEN
+    IF (SELECT count(*) FROM dispute_cases) < 5
+        OR (SELECT count(*) FROM orders) < 5
+        OR (SELECT count(*) FROM policy_clauses WHERE embedding IS NOT NULL) < 9
+        OR (SELECT count(*) FROM evidence_items) < 4 THEN
         RAISE EXCEPTION 'seed cardinality mismatch';
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'dispute_cases' AND column_name = 'demo_clause_id')
+        OR has_table_privilege('claimledger_evidence', 'orders', 'UPDATE')
+        OR has_table_privilege('claimledger_evidence', 'action_executions', 'SELECT') THEN
+        RAISE EXCEPTION 'investigation role or policy binding is incorrect';
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM dispute_cases c JOIN orders o USING (order_id)

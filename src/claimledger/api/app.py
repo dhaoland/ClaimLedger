@@ -5,71 +5,52 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, cast
-from uuid import uuid4
+from typing import Annotated, cast
+from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from openai import AsyncOpenAI
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from claimledger.contracts import CaseDossier, CaseSummary, Revision, RunRejected, TraceDetail
-from claimledger.graphs.demo import DemoGraph
-from claimledger.providers.deepseek import ChatProvider, DeepSeekTransport
-from claimledger.providers.replay import ProviderError, ReplayTransport, Transport
-from claimledger.settings import FIXTURES, ROOT, database_url
+from claimledger.contracts import CaseDossier, CaseSummary, HeldRun, Revision, RunRejected
+from claimledger.evidence.media import render_media
+from claimledger.graphs.investigation import InvestigationGraph
+from claimledger.mcp.client import McpClient
+from claimledger.providers.deepseek import ChatProvider
+from claimledger.providers.runtime import RECORDING, ProviderMode, provider
+from claimledger.providers.search import SearchProvider
+from claimledger.retrieval.hybrid import HybridSearch
+from claimledger.retrieval.policies import PolicyTokenizer, load_policies
+from claimledger.settings import ROOT, database_url
+from claimledger.storage.investigation import InvestigationRepository
 from claimledger.storage.repository import CaseMissing, Repository
+from claimledger.storage.seed import seed_database
 
 logger = logging.getLogger(__name__)
-BASELINE = FIXTURES / "replay" / "m1-v1.json"
-type ProviderMode = Literal["replay", "live"]
 
 
 @dataclass(frozen=True)
 class Services:
-    repository: Repository
-    graph: DemoGraph
+    repository: InvestigationRepository
+    graph: InvestigationGraph
     mode: ProviderMode
-
-
-def provider_mode(key: str) -> ProviderMode:
-    setting = os.getenv("CLAIMLEDGER_PROVIDER", "auto")
-    if setting == "auto":
-        return "live" if key else "replay"
-    if setting == "replay":
-        return "replay"
-    if setting == "live" and key:
-        return "live"
-    raise RuntimeError("provider must be auto, replay, or live with a configured key")
 
 
 def state(request: Request) -> Services:
     return cast(Services, request.app.state.services)
 
 
-def create_app(recording: Path = BASELINE) -> FastAPI:
+def create_app(recording: Path = RECORDING) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-        mode = provider_mode(key)
         async with AsyncExitStack() as resources:
-            transport: Transport
-            if mode == "live":
-                client = await resources.enter_async_context(
-                    AsyncOpenAI(
-                        api_key=key,
-                        base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-                        timeout=45.0,
-                        max_retries=0,
-                    )
-                )
-                transport = DeepSeekTransport(client)
-            else:
-                transport = ReplayTransport(recording)
+            mode, transport = await resources.enter_async_context(provider(recording))
+            embedding = SearchProvider(transport)
+            await seed_database(embedding, mode)
             pool = AsyncConnectionPool[AsyncConnection[DictRow]](
                 database_url(), kwargs={"row_factory": dict_row}, min_size=1, max_size=6, open=False
             )
@@ -79,9 +60,18 @@ def create_app(recording: Path = BASELINE) -> FastAPI:
                 AsyncPostgresSaver.from_conn_string(database_url())
             )
             await checkpointer.setup()
-            repository = Repository(pool)
+            repository = InvestigationRepository(pool)
+            tokenizer = PolicyTokenizer(item.clause_id for item in load_policies())
             app.state.services = Services(
-                repository, DemoGraph(repository, ChatProvider(transport), checkpointer), mode
+                repository,
+                InvestigationGraph(
+                    repository,
+                    ChatProvider(transport),
+                    HybridSearch(pool, embedding, tokenizer),
+                    McpClient(os.getenv("EVIDENCE_MCP_URL", "http://127.0.0.1:8461/mcp")),
+                    checkpointer,
+                ),
+                mode,
             )
             yield
 
@@ -105,33 +95,33 @@ def create_app(recording: Path = BASELINE) -> FastAPI:
         except CaseMissing:
             raise HTTPException(404, "case_not_found") from None
 
+    @api.get("/api/cases/{case_id}/media/{media_id}")
+    async def media(request: Request, case_id: str, media_id: str) -> Response:
+        case = await dossier(request, case_id)
+        image = state(request).graph.media.get(media_id)
+        if image is None or media_id not in case.media_ids:
+            raise HTTPException(404, "media_not_found")
+        return Response(render_media(image), media_type="image/png")
+
     @api.post("/api/cases/{case_id}/runs")
-    async def start_run(request: Request, case_id: str) -> Revision:
+    async def start_run(
+        request: Request, case_id: str, resume: UUID | None = None
+    ) -> Revision | HeldRun:
         service = state(request)
         run_id = uuid4()
         try:
-            await service.repository.append(
-                case_id, run_id, "run.started", TraceDetail(mode=service.mode)
+            inputs = await service.repository.begin(
+                case_id, run_id, mode=service.mode, resume=resume
             )
         except CaseMissing:
             raise HTTPException(404, "case_not_found") from None
-        try:
-            return await service.graph.run(case_id, run_id)
         except RunRejected as error:
-            code = str(error)
-            await service.repository.append(case_id, run_id, "run.rejected", TraceDetail(code=code))
-            raise HTTPException(422, code) from None
-        except ProviderError as error:
-            logger.warning("Provider request failed: %s", error)
-            await service.repository.append(
-                case_id, run_id, "run.failed", TraceDetail(code="provider_error")
-            )
-            raise HTTPException(502, "provider_error") from None
+            raise HTTPException(409, str(error)) from None
+        try:
+            return await service.graph.run(inputs, run_id)
         except Exception as error:
-            logger.error("Run %s failed: %s", run_id, type(error).__name__)
-            await service.repository.append(
-                case_id, run_id, "run.failed", TraceDetail(code="internal_error")
-            )
+            logger.exception("Run %s failed (%s)", run_id, type(error).__name__)
+            await service.repository.hold(case_id, HeldRun(run_id=run_id, reason="internal_error"))
             raise HTTPException(500, "internal_error") from None
 
     @api.get("/api/cases/{case_id}/events")

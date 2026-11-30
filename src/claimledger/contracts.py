@@ -26,7 +26,18 @@ class CaseSummary(Contract):
     title: str
     customer_claim: str
     requested_cents: Cents
-    status: Literal["open", "review"]
+    status: Literal[
+        "open",
+        "investigating",
+        "held",
+        "review",
+        "stale",
+        "approved",
+        "rejected",
+        "executing",
+        "executed",
+    ]
+    hold_reason: str | None = None
 
 
 class ProposalDraft(Contract):
@@ -34,6 +45,7 @@ class ProposalDraft(Contract):
     clause_id: str = Field(min_length=1)
     quote: str = Field(min_length=1, max_length=2000)
     rationale: str = Field(min_length=1, max_length=2000)
+    compensation_cents: Cents = 0
 
 
 class Proposal(Contract):
@@ -42,6 +54,19 @@ class Proposal(Contract):
     clause_id: str = Field(min_length=1)
     citation: EvidenceSpan
     limits: RefundLimits
+    compensation_cents: Cents = 0
+
+
+class RejectedClause(Contract):
+    clause_id: str
+    reason: Literal["superseded", "not_yet_effective", "expired", "lower_priority", "outside_scope"]
+
+
+class VisualCheck(Contract):
+    media_id: str
+    status: Literal["matched", "mismatch", "unreadable"]
+    extracted: dict[str, str]
+    compared: dict[str, str | None]
 
 
 class Revision(Contract):
@@ -50,9 +75,11 @@ class Revision(Contract):
     case_id: str
     rev_number: Positive
     policy_epoch: Positive
-    trigger_type: Literal["demo_run"]
+    trigger_type: Literal["demo_run", "investigation", "policy_change", "manual_override"]
     evidence_ids: tuple[str, ...] = Field(min_length=1)
     applied_clauses: tuple[str, ...] = Field(min_length=1)
+    rejected_clauses: tuple[RejectedClause, ...] = ()
+    visual_checks: tuple[VisualCheck, ...] = ()
     proposal: Proposal
     created_at: datetime
 
@@ -70,6 +97,16 @@ class CaseDossier(Contract):
     limits: RefundLimits
     evidence: list[EvidenceItem]
     revision: Revision | None
+    media_ids: tuple[str, ...] = ()
+    visual_checks: tuple[VisualCheck, ...] = ()
+    active_run_id: UUID | None = None
+
+
+class HeldRun(Contract):
+    run_id: UUID
+    status: Literal["held"] = "held"
+    reason: str
+    visual_checks: tuple[VisualCheck, ...] = ()
 
 
 class RunInput(Contract):
@@ -88,6 +125,11 @@ type EventName = Literal[
     "revision.saved",
     "run.rejected",
     "run.failed",
+    "tool.completed",
+    "context.prepared",
+    "search.completed",
+    "guard.repair",
+    "run.held",
 ]
 
 
@@ -96,6 +138,12 @@ class TraceDetail(Contract):
     usage: Usage | None = None
     code: str | None = None
     revision_id: UUID | None = None
+    thinking_mode: Literal["fast", "vision", "reasoning"] | None = None
+    raw_tokens: int | None = Field(default=None, ge=0)
+    compacted_tokens: int | None = Field(default=None, ge=0)
+    tool_name: str | None = None
+    latency_ms: int | None = Field(default=None, ge=0)
+    visual_checks: tuple[VisualCheck, ...] = ()
 
 
 class TraceEvent(Contract):

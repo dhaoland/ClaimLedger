@@ -41,7 +41,8 @@ test('no-key dossier, live events, and catch-up', async ({ page, request, baseUR
   await expect(saved).toHaveCount(prior + 2)
   await expect(page.getByText(`Revision ${revision.rev_number}`, { exact: true })).toBeVisible()
   const seqs = await trace.evaluateAll((nodes) => nodes.map((node) => Number(node.getAttribute('data-seq'))))
-  expect(seqs).toEqual(Array.from({ length: lastSeq + 5 }, (_, index) => index + 1))
+  expect(seqs.length).toBeGreaterThan(lastSeq + 5)
+  expect(seqs).toEqual(Array.from({ length: seqs.length }, (_, index) => index + 1))
 
   const controller = new AbortController()
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
@@ -52,7 +53,7 @@ test('no-key dossier, live events, and catch-up', async ({ page, request, baseUR
     expect(stream.ok).toBe(true)
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
     let frames = ''
-    while (!frames.includes(`id: ${lastSeq + 5}\n`)) {
+    while (!frames.includes(`id: ${seqs.at(-1)}\n`)) {
       const { value, done } = await reader.read()
       if (done) throw new Error('SSE closed before the persisted batch arrived')
       frames += value

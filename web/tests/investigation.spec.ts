@@ -1,0 +1,26 @@
+import { expect, test } from '@playwright/test'
+
+test('investigation verifies the image and holds a contradictory order', async ({ page, request }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /咖啡机漏水售后争议/ }).click()
+  await page.getByRole('button', { name: '运行研判' }).click()
+  await expect(page.getByText('凭证与台账吻合', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
+  await expect(page.getByText('· vision', { exact: false }).first()).toBeVisible()
+
+  await page.getByRole('button', { name: /凭证与订单错配/ }).click()
+  await expect(page.getByRole('heading', { name: '凭证与订单错配' })).toBeVisible()
+  const existing = await (await request.get('/api/cases/CL-1003')).json()
+  const button = page.getByRole('button', { name: existing.active_run_id ? '重新检查证据' : '运行研判' })
+  const response = page.waitForResponse((item) => item.url().includes('/api/cases/CL-1003/runs') && item.request().method() === 'POST')
+  await button.click()
+  expect((await response).ok()).toBe(true)
+  await expect(page.getByRole('button', { name: '重新检查证据' })).toBeEnabled()
+  await expect.poll(async () => (await (await request.get('/api/cases/CL-1003')).json()).active_run_id).not.toBe(existing.active_run_id)
+  await expect(page.getByTestId('hold-reason')).toHaveText('凭证标识与台账错配')
+  await expect(page.getByText('凭证与台账错配', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('proposed-refund')).toHaveCount(0)
+  const current = await (await request.get('/api/cases/CL-1003')).json()
+  expect(current.active_run_id).not.toBe(existing.active_run_id)
+  expect(current.visual_checks[0].compared.batch_code).toBe('2026-11-B4')
+})

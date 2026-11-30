@@ -21,7 +21,7 @@ export function useTrace(caseId: string) {
       if (trace.seq <= cursor.current) return
       cursor.current = trace.seq
       setEvents((current) => [...current, trace])
-      if (trace.node_name === 'revision.saved') {
+      if (['revision.saved', 'run.held', 'run.started'].includes(trace.node_name)) {
         void client.invalidateQueries({ queryKey: ['dossier', caseId] })
         void client.invalidateQueries({ queryKey: ['cases'] })
       }

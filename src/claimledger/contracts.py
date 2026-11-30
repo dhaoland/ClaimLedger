@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from claimledger.evidence import EvidenceItem, EvidenceSpan
 from claimledger.execution import Cents, RefundLimits
+from claimledger.execution.actions import ActionName, ActionStatus
 from claimledger.providers.deepseek import Usage
 
 Positive = Annotated[int, Field(strict=True, gt=0, le=2_147_483_647)]
@@ -80,6 +81,8 @@ class Revision(Contract):
     applied_clauses: tuple[str, ...] = Field(min_length=1)
     rejected_clauses: tuple[RejectedClause, ...] = ()
     visual_checks: tuple[VisualCheck, ...] = ()
+    review_note: str = ""
+    remember_precedent: bool = False
     proposal: Proposal
     created_at: datetime
 
@@ -92,6 +95,14 @@ class Revision(Contract):
         return self
 
 
+class ActionSummary(Contract):
+    action_key: str
+    tool_name: ActionName
+    status: ActionStatus
+    attempts: int
+    receipt_json: dict[str, object] | None = None
+
+
 class CaseDossier(Contract):
     case: CaseSummary
     limits: RefundLimits
@@ -100,6 +111,8 @@ class CaseDossier(Contract):
     media_ids: tuple[str, ...] = ()
     visual_checks: tuple[VisualCheck, ...] = ()
     active_run_id: UUID | None = None
+    external_freeze_flag: bool = False
+    actions: tuple[ActionSummary, ...] = ()
 
 
 class HeldRun(Contract):
@@ -130,6 +143,12 @@ type EventName = Literal[
     "search.completed",
     "guard.repair",
     "run.held",
+    "review.approved",
+    "review.rejected",
+    "case.frozen",
+    "fulfillment.completed",
+    "fulfillment.retry",
+    "fulfillment.blocked",
 ]
 
 

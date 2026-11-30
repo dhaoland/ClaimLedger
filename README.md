@@ -49,4 +49,6 @@ Compare the results across the two runs. The seed counts, hashes, revision point
 
 With `DEEPSEEK_API_KEY` in the shell environment, run `uv run pytest -m live_smoke`. The test uses generated probe data for text, image, and reasoning calls. It saves sanitized output after all three probes pass. See [recording details](fixtures/replay/README.md).
 
+For the M3 concurrency and recovery suite, use a disposable Compose project. Start it with `SIMULATE_COUPON_TIMEOUT=1` and `SIMULATE_REFUND_REPLY_LOSS=1`. Set `CLAIMLEDGER_TEST_COMPOSE_PROJECT` to its project name and `CLAIMLEDGER_TEST_URL` to its published URL, then run `uv run pytest -m 'm1 or m2 or m3'`. The test runner inserts isolated orders, stops the dispatcher during contention tests, and restarts the execution MCP during recovery.
+
 See [M1 architecture](docs/architecture.md) for contracts and implementation scope.

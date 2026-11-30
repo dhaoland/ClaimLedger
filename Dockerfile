@@ -18,4 +18,4 @@ COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY fixtures/ fixtures/
 COPY --from=web /work/dist web/dist
-CMD ["sh", "-ec", "alembic upgrade head && exec uvicorn claimledger.api.app:app --host 0.0.0.0 --port 8460"]
+CMD ["uvicorn", "claimledger.api.app:app", "--host", "0.0.0.0", "--port", "8460"]

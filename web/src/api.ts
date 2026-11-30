@@ -36,6 +36,8 @@ export interface Revision {
   policy_epoch: number
   applied_clauses: string[]
   rejected_clauses: { clause_id: string; reason: string }[]
+  review_note: string
+  remember_precedent: boolean
   proposal: { refund_cents: number; compensation_cents: number; rationale: string; clause_id: string; citation: Span; limits: Limits }
 }
 
@@ -54,6 +56,8 @@ export interface Dossier {
   media_ids: string[]
   visual_checks: VisualCheck[]
   active_run_id: string | null
+  external_freeze_flag: boolean
+  actions: { action_key: string; tool_name: string; status: string; attempts: number }[]
 }
 
 export interface TraceEvent {
@@ -73,11 +77,19 @@ export interface TraceEvent {
   created_at: string
 }
 
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string, readonly latest?: Dossier) {
+    super(message)
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, init)
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { detail?: unknown } | null
-    throw new Error(typeof body?.detail === 'string' ? body.detail : `HTTP ${response.status}`)
+    const body = await response.json().catch(() => null) as { detail?: string | { code?: string; latest?: Dossier } } | null
+    const detail = body?.detail
+    if (typeof detail === 'string') throw new ApiError(response.status, detail)
+    throw new ApiError(response.status, detail?.code ?? `HTTP ${response.status}`, detail?.latest)
   }
   return response.json() as Promise<T>
 }

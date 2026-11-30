@@ -1,3 +1,15 @@
+x-runtime: &runtime
+  image: claimledger-local
+  build: .
+
+x-provider: &provider
+  CLAIMLEDGER_PROVIDER: ${CLAIMLEDGER_PROVIDER:-auto}
+  CLAIMLEDGER_LIVE_REQUEST_LIMIT: ${CLAIMLEDGER_LIVE_REQUEST_LIMIT:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
+
 services:
   db:
     image: pgvector/pgvector:0.8.1-pg16
@@ -13,35 +25,65 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-    networks: [data]
-  mcp-read:
-    build: .
-    image: claimledger-local
-    command: ["uvicorn", "claimledger.mcp.read:app", "--host", "0.0.0.0", "--port", "8461"]
+    networks: [data, fulfillment_data]
+  migrate:
+    <<: *runtime
+    command: ["sh", "-ec", "alembic upgrade head && python -m claimledger.storage.bootstrap"]
     depends_on:
       db:
         condition: service_healthy
+    environment:
+      <<: *provider
+      DATABASE_URL: postgresql://claimledger:${POSTGRES_PASSWORD:-claimledger-local}@db/claimledger
+      EVIDENCE_DATABASE_PASSWORD: ${EVIDENCE_DATABASE_PASSWORD:-claimledger-reader-local}
+      APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:-claimledger-app-local}
+      FULFILL_DATABASE_PASSWORD: ${FULFILL_DATABASE_PASSWORD:-claimledger-fulfill-local}
+      DISPATCH_DATABASE_PASSWORD: ${DISPATCH_DATABASE_PASSWORD:-claimledger-dispatch-local}
+    networks: [data, edge]
+  mcp-read:
+    <<: *runtime
+    command: ["uvicorn", "claimledger.mcp.read:app", "--host", "0.0.0.0", "--port", "8461"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
       EVIDENCE_DATABASE_URL: postgresql://claimledger_evidence:${EVIDENCE_DATABASE_PASSWORD:-claimledger-reader-local}@db/claimledger
     networks: [data, evidence]
-  app:
-    build: .
-    image: claimledger-local
+  mcp-write:
+    <<: *runtime
+    command: ["uvicorn", "claimledger.mcp.write:app", "--host", "0.0.0.0", "--port", "8463"]
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://claimledger_fulfill:${FULFILL_DATABASE_PASSWORD:-claimledger-fulfill-local}@db/claimledger
+      FULFILLMENT_MCP_TOKEN: ${FULFILLMENT_MCP_TOKEN:-claimledger-execution-local}
+      SIMULATE_COUPON_TIMEOUT: ${SIMULATE_COUPON_TIMEOUT:-0}
+      SIMULATE_REFUND_REPLY_LOSS: ${SIMULATE_REFUND_REPLY_LOSS:-0}
+    networks: [fulfillment_data, fulfillment]
+  executor:
+    <<: *runtime
+    command: ["python", "-m", "claimledger.execution.dispatch"]
+    depends_on:
+      mcp-write:
+        condition: service_started
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://claimledger_dispatch:${DISPATCH_DATABASE_PASSWORD:-claimledger-dispatch-local}@db/claimledger
+      FULFILLMENT_MCP_URL: http://mcp-write:8463/mcp
+      FULFILLMENT_MCP_TOKEN: ${FULFILLMENT_MCP_TOKEN:-claimledger-execution-local}
+    networks: [fulfillment_data, fulfillment]
+  app:
+    <<: *runtime
+    depends_on:
       mcp-read:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
     environment:
-      DATABASE_URL: postgresql://claimledger:${POSTGRES_PASSWORD:-claimledger-local}@db/claimledger
-      EVIDENCE_DATABASE_PASSWORD: ${EVIDENCE_DATABASE_PASSWORD:-claimledger-reader-local}
+      <<: *provider
+      DATABASE_URL: postgresql://claimledger_app:${APP_DATABASE_PASSWORD:-claimledger-app-local}@db/claimledger
       EVIDENCE_MCP_URL: http://mcp-read:8461/mcp
-      CLAIMLEDGER_PROVIDER: ${CLAIMLEDGER_PROVIDER:-auto}
-      CLAIMLEDGER_LIVE_REQUEST_LIMIT: ${CLAIMLEDGER_LIVE_REQUEST_LIMIT:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
-      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
-      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
     ports:
       - "127.0.0.1:${CLAIMLEDGER_PORT:-8460}:8460"
     healthcheck:
@@ -58,5 +100,9 @@ networks:
   data:
     internal: true
   evidence:
+    internal: true
+  fulfillment_data:
+    internal: true
+  fulfillment:
     internal: true
   edge:

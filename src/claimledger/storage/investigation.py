@@ -28,6 +28,7 @@ from claimledger.storage.repository import (
     Repository,
     _append,
     _lock_case,
+    lock_order,
 )
 
 POLICY_LOCK = 43121001
@@ -188,6 +189,7 @@ class InvestigationRepository(Repository):
             ).fetchone()
             if old is not None:
                 return Revision.model_validate(old)
+            await lock_order(conn, inputs.case.order_id)
             row = await (
                 await conn.execute(
                     """
@@ -195,7 +197,7 @@ class InvestigationRepository(Repository):
                         c.active_run_id, c.status, statement_timestamp() AS at,
                         c.requested_cents
                     FROM dispute_cases c JOIN orders o USING (order_id)
-                    WHERE c.case_id = %s FOR SHARE OF o
+                    WHERE c.case_id = %s
                     """,
                     (case_id,),
                 )
@@ -212,7 +214,6 @@ class InvestigationRepository(Repository):
                 await conn.execute(
                     f"""
                     SELECT {COLUMNS} FROM policy_clauses WHERE clause_id = %s AND {ACTIVE}
-                    FOR SHARE
                     """,
                     (
                         proposal.clause_id,

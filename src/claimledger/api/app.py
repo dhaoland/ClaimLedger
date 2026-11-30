@@ -26,9 +26,14 @@ from claimledger.providers.search import SearchProvider
 from claimledger.retrieval.hybrid import HybridSearch
 from claimledger.retrieval.policies import PolicyTokenizer, load_policies
 from claimledger.settings import ROOT, database_url
+from claimledger.storage.approval import (
+    ApprovalConflict,
+    ApprovalRequest,
+    ApprovalService,
+    ExternalEvent,
+)
 from claimledger.storage.investigation import InvestigationRepository
 from claimledger.storage.repository import CaseMissing, Repository
-from claimledger.storage.seed import seed_database
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +43,7 @@ class Services:
     repository: InvestigationRepository
     graph: InvestigationGraph
     mode: ProviderMode
+    approval: ApprovalService
 
 
 def state(request: Request) -> Services:
@@ -50,7 +56,6 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
         async with AsyncExitStack() as resources:
             mode, transport = await resources.enter_async_context(provider(recording))
             embedding = SearchProvider(transport)
-            await seed_database(embedding, mode)
             pool = AsyncConnectionPool[AsyncConnection[DictRow]](
                 database_url(), kwargs={"row_factory": dict_row}, min_size=1, max_size=6, open=False
             )
@@ -59,7 +64,6 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
             checkpointer = await resources.enter_async_context(
                 AsyncPostgresSaver.from_conn_string(database_url())
             )
-            await checkpointer.setup()
             repository = InvestigationRepository(pool)
             tokenizer = PolicyTokenizer(item.clause_id for item in load_policies())
             app.state.services = Services(
@@ -72,6 +76,7 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
                     checkpointer,
                 ),
                 mode,
+                ApprovalService(repository),
             )
             yield
 
@@ -123,6 +128,30 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
             logger.exception("Run %s failed (%s)", run_id, type(error).__name__)
             await service.repository.hold(case_id, HeldRun(run_id=run_id, reason="internal_error"))
             raise HTTPException(500, "internal_error") from None
+
+    @api.post("/api/cases/{case_id}/approval")
+    async def approve(request: Request, case_id: str, command: ApprovalRequest) -> CaseDossier:
+        service = state(request)
+        try:
+            await service.approval.review(case_id, command)
+        except CaseMissing:
+            raise HTTPException(404, "case_not_found") from None
+        except ApprovalConflict as error:
+            latest = await dossier(request, case_id)
+            raise HTTPException(
+                409, {"code": str(error), "latest": latest.model_dump(mode="json")}
+            ) from None
+        except RunRejected as error:
+            raise HTTPException(422, str(error)) from None
+        return await dossier(request, case_id)
+
+    @api.post("/api/cases/{case_id}/external-events")
+    async def external_event(request: Request, case_id: str, event: ExternalEvent) -> CaseDossier:
+        try:
+            await state(request).approval.external_event(case_id, event)
+        except CaseMissing:
+            raise HTTPException(404, "case_not_found") from None
+        return await dossier(request, case_id)
 
     @api.get("/api/cases/{case_id}/events")
     async def stream_events(

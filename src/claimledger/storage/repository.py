@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from claimledger.contracts import (
+    ActionSummary,
     CaseDossier,
     CaseSummary,
     EventName,
@@ -23,7 +24,8 @@ CASE_COLUMNS = """
 EVIDENCE_COLUMNS = "evidence_id, case_id, source_type, norm_text_utf8_lf, content_hash"
 REVISION_COLUMNS = """
     revision_id, case_id, run_id, rev_number, policy_epoch, trigger_type, evidence_ids,
-    applied_clauses, rejected_clauses, visual_checks, proposal_json AS proposal, created_at
+    applied_clauses, rejected_clauses, visual_checks, proposal_json AS proposal, created_at,
+    review_note, remember_precedent
 """
 TRACE_COLUMNS = "span_id, case_id, run_id, seq, node_name, detail_json AS detail, created_at"
 
@@ -50,7 +52,7 @@ class Repository:
                 await conn.execute(
                     f"""
                     SELECT {CASE_COLUMNS}, c.latest_revision_id, c.active_run_id, c.media_refs,
-                        o.paid_cents, o.refunded_cents
+                        o.paid_cents, o.refunded_cents, c.external_freeze_flag
                     FROM dispute_cases c JOIN orders o USING (order_id)
                     WHERE c.case_id = %s
                     """,
@@ -64,6 +66,7 @@ class Repository:
             media = row.pop("media_refs")
             paid = row.pop("paid_cents")
             refunded = row.pop("refunded_cents")
+            frozen = row.pop("external_freeze_flag")
             evidence = await _evidence(conn, case_id)
             revision = None
             if latest is not None:
@@ -88,6 +91,16 @@ class Repository:
                 ).fetchone()
                 if held is not None:
                     visuals = TraceDetail.model_validate(held["detail_json"]).visual_checks
+            actions = await (
+                await conn.execute(
+                    """
+                    SELECT action_key, tool_name, status, attempts, receipt_json
+                    FROM action_executions
+                    WHERE case_id = %s AND revision_id = %s ORDER BY tool_name
+                    """,
+                    (case_id, latest),
+                )
+            ).fetchall()
         return CaseDossier(
             case=CaseSummary.model_validate(row),
             limits=RefundLimits(
@@ -100,6 +113,8 @@ class Repository:
             media_ids=media,
             visual_checks=visuals,
             active_run_id=active,
+            external_freeze_flag=frozen,
+            actions=tuple(ActionSummary.model_validate(item) for item in actions),
         )
 
     async def append(
@@ -157,6 +172,10 @@ async def _lock_case(conn: AsyncConnection[DictRow], case_id: str) -> None:
     ).fetchone()
     if row is None:
         raise CaseMissing(case_id)
+
+
+async def lock_order(conn: AsyncConnection[DictRow], order_id: str) -> None:
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 430721))", (order_id,))
 
 
 async def _append(

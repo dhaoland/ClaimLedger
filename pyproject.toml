@@ -44,5 +44,6 @@ pythonpath = ["."]
 markers = [
     "m1: offline contracts and optional PostgreSQL integration",
     "m2: investigation, evidence MCP, and policy retrieval",
+    "m3: approval and isolated fulfillment",
     "live_smoke: opt-in calls to the configured DeepSeek endpoint",
 ]

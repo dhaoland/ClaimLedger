@@ -25,7 +25,9 @@ BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns
         WHERE table_name = 'dispute_cases' AND column_name = 'demo_clause_id')
         OR has_table_privilege('claimledger_evidence', 'orders', 'UPDATE')
-        OR has_table_privilege('claimledger_evidence', 'action_executions', 'SELECT') THEN
+        OR has_table_privilege('claimledger_evidence', 'action_executions', 'SELECT')
+        OR has_column_privilege('claimledger_app', 'orders', 'refunded_cents', 'UPDATE')
+        OR has_table_privilege('claimledger_dispatch', 'action_executions', 'INSERT') THEN
         RAISE EXCEPTION 'investigation role or policy binding is incorrect';
     END IF;
     IF NOT EXISTS (

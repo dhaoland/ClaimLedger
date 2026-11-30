@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button } from '@/components/ui/button'
 import { api, casePath, type CaseSummary, type Dossier, type Evidence, type Revision, type Span } from './api'
+import { ApprovalPanel } from './approval-panel'
 import { useTrace } from './use-trace'
 import './index.css'
 
@@ -26,6 +27,12 @@ const eventLabel: Record<string, string> = {
   'search.completed': '条款检索完成',
   'guard.repair': '触发护栏自修',
   'run.held': '已挂起待人工调查',
+  'review.approved': '审批通过',
+  'review.rejected': '审批驳回',
+  'case.frozen': '收到外部冻结事件',
+  'fulfillment.completed': '履约动作已入账',
+  'fulfillment.retry': '履约动作等待重试',
+  'fulfillment.blocked': '履约动作已拦截',
 }
 
 const errorLabel: Record<string, string> = {
@@ -44,6 +51,9 @@ const errorLabel: Record<string, string> = {
   step_budget_exhausted: '调查步数预算已用尽',
   review_limit: '超过自动研判额度',
   case_not_available: '案件当前无法运行研判',
+  chargeback: '收到拒付事件，案件已冻结',
+  withdrawal: '申请已撤回',
+  order_balance_exhausted: '订单剩余额度不足',
 }
 
 const errorText = (code: string) => code.split(',').map((part) => errorLabel[part] ?? part).join('、')
@@ -89,9 +99,10 @@ function ActiveCase({ id }: { id: string }) {
         <div className="heading-row">
           <div><p className="case-reference"><code>{data.case.case_id}</code> <span>{domainLabel[data.case.domain_type]}</span></p>
             <h2>{data.case.title}</h2></div>
-          <Button onClick={() => run.mutate(data.case.status === 'held' ? data.active_run_id : null)} disabled={run.isPending || data.case.status === 'investigating'}>
-            {run.isPending ? '研判中…' : data.case.status === 'held' ? '重新检查证据' : '运行研判'}
-          </Button>
+          {!data.external_freeze_flag && !['approved', 'rejected', 'executing', 'executed'].includes(data.case.status) &&
+            <Button onClick={() => run.mutate(data.case.status === 'held' ? data.active_run_id : null)} disabled={run.isPending || data.case.status === 'investigating' || (data.case.status === 'held' && !data.active_run_id)}>
+              {run.isPending ? '研判中…' : data.case.status === 'held' ? '重新检查证据' : '运行研判'}
+            </Button>}
         </div>
         <p className="claim">{data.case.customer_claim}</p>
         {run.isError && <p role="alert" className="error">{errorText(run.error.message)}</p>}
@@ -130,6 +141,7 @@ function ActiveCase({ id }: { id: string }) {
       </>}
     </main>
     <aside className="panel timeline" aria-label="运行时间线">
+      {data && <ApprovalPanel dossier={data} />}
       <div className="heading-row"><h2>运行时间线</h2>
         <Button variant="outline" onClick={trace.toggle}>{trace.paused ? '恢复接收' : '暂停接收'}</Button>
       </div>

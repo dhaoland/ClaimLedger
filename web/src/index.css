@@ -26,6 +26,42 @@
   font-size: 0.85rem;
 }
 
+.approval {
+  border-bottom: 1px solid #d9e2de;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+}
+
+.approval-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.approval-controls label {
+  flex-basis: 100%;
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.approval-controls :is(input, textarea) {
+  width: 100%;
+  padding: 6px;
+  border: 1px solid #bbc9c4;
+  border-radius: 4px;
+}
+
+.action-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  padding-block: 4px;
+}
+
 @theme inline {
   --color-background: #f1f4f3;
   --color-foreground: #1e2a28;

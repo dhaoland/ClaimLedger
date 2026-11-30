@@ -76,6 +76,8 @@ def write_recording(
     path: Path,
     origin: Literal["synthetic_baseline", "sanitized_live_smoke"],
     calls: Iterable[tuple[Operation, Wire, Wire]],
+    *,
+    compact: bool = False,
 ) -> None:
     entries: dict[str, Entry] = {}
     for operation, request, response in calls:
@@ -90,4 +92,8 @@ def write_recording(
             raise ReplayError("conflicting replay responses for the same provider request")
         entries[entry.request_sha256] = entry
     recording = Recording(version=FORMAT_VERSION, origin=origin, entries=list(entries.values()))
-    path.write_text(recording.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
+    path.write_text(
+        recording.model_dump_json(indent=None if compact else 2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )

@@ -4,7 +4,7 @@ import json
 from collections.abc import Awaitable, Callable
 from time import perf_counter
 from typing import Literal, Protocol, Required, TypedDict, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -30,6 +30,7 @@ from claimledger.evidence.budget import BudgetExhausted, ContextBudgetManager
 from claimledger.evidence.media import MediaFixture, VisualReading, load_media, media_url
 from claimledger.execution import RefundLimits, check_refund
 from claimledger.graphs.demo import verify_proposal
+from claimledger.graphs.features import PRODUCTION, RunFeatures
 from claimledger.mcp.client import READ_TOOLS, McpClient, ToolError
 from claimledger.providers.deepseek import ChatProvider, Mode, chat_request
 from claimledger.providers.replay import ProviderError, Wire
@@ -105,6 +106,7 @@ class State(TypedDict, total=False):
     correction: str
     proposal: Wire
     revision: Wire
+    dry_run: bool
 
 
 class GraphNode(Protocol):
@@ -148,12 +150,14 @@ class InvestigationGraph:
         client: McpClient,
         checkpointer: BaseCheckpointSaver,
         budget: ContextBudgetManager | None = None,
+        features: RunFeatures = PRODUCTION,
     ) -> None:
         self.repo = repository
         self.chat = chat
         self.search = search
         self.client = client
         self.budget = budget or ContextBudgetManager()
+        self.features = features
         self.precedents = PrecedentService(repository, search.provider, chat)
         self.media = load_media()
 
@@ -188,9 +192,15 @@ class InvestigationGraph:
         graph.add_edge("hold", END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
-    async def run(self, inputs: InvestigationInput, run_id: UUID) -> Revision | HeldRun:
+    async def run(
+        self, inputs: InvestigationInput, run_id: UUID, *, dry_run: bool = False
+    ) -> Revision | HeldRun:
+        if dry_run and inputs.evaluation_split is None:
+            raise ValueError("dry-run requires a designated evaluation case")
+        if not dry_run and self.features != PRODUCTION:
+            raise ValueError("production runs require the full guardrails")
         result = await self.graph.ainvoke(
-            {"inputs": inputs.model_dump(mode="json"), "run_id": str(run_id)},
+            {"inputs": inputs.model_dump(mode="json"), "run_id": str(run_id), "dry_run": dry_run},
             config={"configurable": {"thread_id": str(run_id)}, "recursion_limit": 45},
         )
         if "revision" in result:
@@ -266,7 +276,9 @@ class InvestigationGraph:
     async def context(self, state: State, instructions: str, policy: str = "") -> list[Wire]:
         claim = state["inputs"]["case"]["customer_claim"]
         evidence = [EvidenceItem.model_validate(item) for item in state.get("evidence", [])]
-        view = self.budget.prepare(instructions, claim, policy, evidence)
+        view = self.budget.prepare(
+            instructions, claim, policy, evidence, fold=self.features.folding
+        )
         await self.event(
             state,
             "context.prepared",
@@ -285,24 +297,41 @@ class InvestigationGraph:
         required = {"order_breakdown"}
         if inputs.case.domain_type == "goods":
             required.add("shipment_identity")
-        if inputs.media_ids:
+        if inputs.media_ids and self.features.investigation:
             required.update({"inspect_visual_evidence", "shipment_identity"})
         if mismatch:
             required.add("buyer_risk")
         if steps >= MAX_STEPS:
             reason = self.evidence_problem(visual) or "step_budget_exhausted"
             return {"reason": reason, "visual": [item.model_dump(mode="json") for item in visual]}
-        payload = {
-            "domain": inputs.case.domain_type,
-            "customer_claim": inputs.case.customer_claim,
-            "media_count": len(inputs.media_ids),
-            "collected": sorted(results),
-            "visual_statuses": [item.status for item in visual],
-            "evidence": await self.context(state, PLAN),
-            "reopened_evidence": reopened,
-        }
-        self.budget.prepare(PLAN, inputs.case.customer_claim, canonical(reopened), [])
-        decision = Decision.model_validate_json(await self.request(state, PLAN, payload, "fast"))
+        if self.features.investigation:
+            payload = {
+                "domain": inputs.case.domain_type,
+                "customer_claim": inputs.case.customer_claim,
+                "media_count": len(inputs.media_ids),
+                "collected": sorted(results),
+                "visual_statuses": [item.status for item in visual],
+                "evidence": await self.context(state, PLAN),
+                "reopened_evidence": reopened,
+            }
+            self.budget.prepare(
+                PLAN,
+                inputs.case.customer_claim,
+                canonical(reopened),
+                [],
+                fold=self.features.folding,
+            )
+            decision = Decision.model_validate_json(
+                await self.request(state, PLAN, payload, self.features.text_mode())
+            )
+        else:
+            if "order_breakdown" not in results:
+                tool = "order_breakdown"
+            elif "shipment_identity" in required - results.keys():
+                tool = "shipment_identity"
+            else:
+                tool = "finish"
+            decision = Decision(tool=tool, hypothesis="固定台账读取")
         tool = decision.tool
         if tool == "finish":
             if required - results.keys():
@@ -404,11 +433,15 @@ class InvestigationGraph:
         }
         query = f"{inputs.case.customer_claim}\n{canonical(facts)}"
         start = perf_counter()
-        search = await self.search.search(
-            query, inputs.case.domain_type, inputs.policy_epoch, inputs.as_of, facts
-        )
-        ranked = sorted(search.ranked, key=lambda item: -item.specificity_tier)
-        eligible = [item for item in ranked if item.matches(inputs.case.domain_type, facts)]
+        if self.features.hybrid:
+            search = await self.search.search(
+                query, inputs.case.domain_type, inputs.policy_epoch, inputs.as_of, facts
+            )
+            ranked = sorted(search.ranked, key=lambda item: -item.specificity_tier)
+            eligible = [item for item in ranked if item.matches(inputs.case.domain_type, facts)]
+        else:
+            search = await self.search.plain(query, inputs.case.domain_type, inputs.policy_epoch)
+            ranked = eligible = search.ranked[:1]
         if not eligible:
             raise RunRejected("no_current_policy")
         chosen = eligible[0]
@@ -430,9 +463,11 @@ class InvestigationGraph:
         original = await self.repo.store_evidence(
             inputs.case.case_id, "POLICY", chosen.clause_id, chosen.norm_content
         )
-        precedents = await self.precedents.lookup(
-            inputs.case.case_id, inputs.case.domain_type, query, inputs.as_of
-        )
+        precedents = []
+        if self.features.precedents:
+            precedents = await self.precedents.lookup(
+                inputs.case.case_id, inputs.case.domain_type, query, inputs.as_of
+            )
         await self.event(state, "search.completed", TraceDetail(latency_ms=elapsed(start)))
         return {
             "chosen": chosen.model_dump(mode="json"),
@@ -449,8 +484,13 @@ class InvestigationGraph:
     async def adjudicate(self, state: State) -> Wire:
         inputs = InvestigationInput.model_validate(state["inputs"])
         chosen = Candidate.model_validate(state.get("chosen"))
-        mode = (
-            "reasoning" if state.get("correction") or inputs.case.domain_type == "goods" else "fast"
+        substantive = any(
+            item["reason"] in {"superseded", "lower_priority"} for item in state.get("rejected", [])
+        )
+        mode = self.features.text_mode(
+            conflict=bool(
+                state.get("correction") or (inputs.case.domain_type == "goods" and substantive)
+            ),
         )
         payload = {
             "claim": inputs.case.customer_claim,
@@ -474,7 +514,13 @@ class InvestigationGraph:
         if precedents:
             instructions = WITH_PRECEDENT
             payload["precedents"] = precedents
-            self.budget.prepare(instructions, inputs.case.customer_claim, canonical(precedents), [])
+            self.budget.prepare(
+                instructions,
+                inputs.case.customer_claim,
+                canonical(precedents),
+                [],
+                fold=self.features.folding,
+            )
         raw = await self.request(state, instructions, payload, mode)
         try:
             draft = ProposalDraft.model_validate_json(raw)
@@ -495,12 +541,17 @@ class InvestigationGraph:
                 policy_epoch=inputs.policy_epoch,
                 policy_evidence=EvidenceItem.model_validate(state.get("policy")),
             )
-            proposal = verify_proposal(run, draft)
-            if draft.refund_cents > inputs.case.requested_cents:
+            proposal = verify_proposal(run, draft, enforce_amounts=self.features.guardrails)
+            if self.features.guardrails and draft.refund_cents > inputs.case.requested_cents:
                 raise RunRejected("requested_amount")
-            if draft.compensation_cents > int(chosen.scope_json.get("compensation_cents", 0)):  # type: ignore[arg-type]
+            compensation_cap = chosen.scope_json.get("compensation_cents", 0)
+            if self.features.guardrails and (
+                type(compensation_cap) is not int or draft.compensation_cents > compensation_cap
+            ):
                 raise RunRejected("compensation_cap")
-            if draft.refund_cents + draft.compensation_cents > AUTO_REVIEW_CENTS:
+            if self.features.guardrails and (
+                draft.refund_cents + draft.compensation_cents > AUTO_REVIEW_CENTS
+            ):
                 return {"reason": "review_limit"}
             return {
                 "proposal": proposal.model_copy(
@@ -510,32 +561,55 @@ class InvestigationGraph:
         except (RunRejected, ValidationError) as error:
             reason = str(error) if isinstance(error, RunRejected) else "invalid_proposal"
             repairs = state.get("repairs", 0)
-            if repairs >= MAX_REPAIRS:
+            if not self.features.guardrails or repairs >= MAX_REPAIRS:
                 return {"reason": reason}
             await self.event(state, "guard.repair", TraceDetail(code=reason))
             return {"repairs": repairs + 1, "correction": reason}
 
     async def save(self, state: State) -> Wire:
         proposal = Proposal.model_validate(state.get("proposal"))
+        inputs = InvestigationInput.model_validate(state["inputs"])
+        references = [
+            proposal.citation.evidence_id,
+            *[raw["evidence_id"] for raw in state.get("evidence", [])],
+        ]
+        rejected = [RejectedClause.model_validate(raw) for raw in state.get("rejected", [])]
+        visuals = [VisualCheck.model_validate(raw) for raw in state.get("visual", [])]
+        precedents = [PrecedentRef.model_validate(raw) for raw in state.get("precedents", [])]
+        if state.get("dry_run"):
+            candidate = Revision(
+                revision_id=uuid4(),
+                run_id=UUID(state["run_id"]),
+                case_id=inputs.case.case_id,
+                rev_number=1,
+                policy_epoch=inputs.policy_epoch,
+                trigger_type=inputs.trigger,
+                evidence_ids=tuple(references),
+                applied_clauses=(proposal.clause_id,),
+                rejected_clauses=tuple(rejected),
+                visual_checks=tuple(visuals),
+                used_precedents=tuple(precedents),
+                proposal=proposal,
+                created_at=inputs.as_of,
+            )
+            return {"revision": candidate.model_dump(mode="json")}
         if check_refund(proposal.refund_cents, proposal.limits):
             raise RunRejected("invalid_proposal")
         revision = await self.repo.save_investigation(
-            InvestigationInput.model_validate(state["inputs"]),
+            inputs,
             UUID(state["run_id"]),
             proposal,
             Candidate.model_validate(state.get("chosen")),
-            [
-                proposal.citation.evidence_id,
-                *[raw["evidence_id"] for raw in state.get("evidence", [])],
-            ],
-            [RejectedClause.model_validate(raw) for raw in state.get("rejected", [])],
-            [VisualCheck.model_validate(raw) for raw in state.get("visual", [])],
-            [PrecedentRef.model_validate(raw) for raw in state.get("precedents", [])],
+            references,
+            rejected,
+            visuals,
+            precedents,
         )
         return {"revision": revision.model_dump(mode="json")}
 
     async def hold(self, state: State) -> Wire:
         result = self.held(state)
-        await self.repo.hold(state["inputs"]["case"]["case_id"], result)
+        if not state.get("dry_run"):
+            await self.repo.hold(state["inputs"]["case"]["case_id"], result)
         interrupt(result.model_dump(mode="json"))
         return {}

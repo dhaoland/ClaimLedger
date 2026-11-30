@@ -1,0 +1,16 @@
+services:
+  migrate:
+    environment:
+      CLAIMLEDGER_PROVIDER: replay
+      DEEPSEEK_API_KEY: ""
+      EMBEDDING_API_KEY: ""
+  app:
+    ports: !reset []
+    environment:
+      CLAIMLEDGER_PROVIDER: replay
+      DEEPSEEK_API_KEY: ""
+      EMBEDDING_API_KEY: ""
+
+networks:
+  edge:
+    internal: true

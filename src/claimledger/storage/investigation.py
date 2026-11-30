@@ -42,6 +42,7 @@ class InvestigationInput(Contract):
     policy_epoch: int
     as_of: datetime
     trigger: Literal["investigation", "policy_change"]
+    evaluation_split: Literal["development", "holdout"] | None = None
 
 
 async def epoch(conn: AsyncConnection[DictRow]) -> int:
@@ -53,6 +54,30 @@ async def epoch(conn: AsyncConnection[DictRow]) -> int:
 
 
 class InvestigationRepository(Repository):
+    async def evaluation_input(self, case_id: str, policy_epoch: int) -> InvestigationInput:
+        async with self.pool.connection() as conn:
+            row = await (
+                await conn.execute(
+                    f"""
+                    SELECT {CASE_COLUMNS}, c.media_refs, c.evaluation_split,
+                        statement_timestamp() AS as_of
+                    FROM dispute_cases c
+                    WHERE c.case_id = %s AND c.evaluation_split IN ('development', 'holdout')
+                    """,
+                    (case_id,),
+                )
+            ).fetchone()
+        if row is None:
+            raise CaseMissing(case_id)
+        return InvestigationInput(
+            media_ids=row.pop("media_refs"),
+            as_of=row.pop("as_of"),
+            evaluation_split=row.pop("evaluation_split"),
+            case=CaseSummary.model_validate(row),
+            policy_epoch=policy_epoch,
+            trigger="investigation",
+        )
+
     async def begin(
         self,
         case_id: str,

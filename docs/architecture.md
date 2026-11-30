@@ -1,15 +1,52 @@
-# M1 architecture
+# ClaimLedger architecture
 
-The API runs a LangGraph with three nodes. It loads a seeded case and the linked current clause, requests a structured draft from the Provider, then validates and saves a revision. `AsyncPostgresSaver` persists graph checkpoints with one thread per run. Each run produces a reviewable recommendation. The ledger is read for validation and no settlement is executed in this milestone.
+ClaimLedger investigates disputes, presents evidence-linked proposals for human approval, and records the resulting fulfillment. PostgreSQL 16 with pgvector holds eight business tables. Alembic and the LangGraph checkpointer own their framework tables.
 
-| Contract | M1 behavior |
-| --- | --- |
-| Money | Strict, nonnegative integer cents up to the JavaScript safe-integer limit. The independent caps are `paid_cents - refunded_cents` and the cited current clause's refund entitlement. A rejected run cannot write a revision. |
-| Evidence | Ingest strips a leading UTF-8 BOM and converts line endings to LF. Text and SHA-256 are checked at the app and database boundaries. PostgreSQL rejects update, delete, and truncate for the evidence table. Citations use Unicode code-point positions `[start, end)` and exact source text. |
-| Revision | An immutable snapshot with a case-scoped version number, run ID, policy epoch, evidence and clause links, proposal and amount limits. The transaction saves the revision, updates the dossier pointer, and appends terminal events together. |
-| SSE | `trace_spans` stores event frames with a contiguous sequence per case. A case-row lock orders commits. Subscribers read committed rows in sequence and can restart after `Last-Event-ID` or `?after=N`. The header takes precedence. The stream uses short database polls and periodic heartbeats. |
-| Provider | The same chat decoder runs after the Live or Replay transport. Replay keys hash the operation, format version, and canonical JSON request. Missing matches, duplicate entries, invalid formats, damaged checksums, and malformed response payloads fail closed. |
+```mermaid
+flowchart LR
+    Browser --> API
+    API --> Investigation
+    Investigation --> ReadMCP["Streamable HTTP evidence MCP"]
+    ReadMCP --> Ledger[(PostgreSQL 16)]
+    Investigation --> Search["BM25, pgvector, RRF, rerank"]
+    Search --> Ledger
+    Investigation --> Provider["Chat, vision, embedding and rerank"]
+    API --> Review["Transactional approval"]
+    Review --> Ledger
+    Dispatch --> WriteMCP["Streamable HTTP fulfillment MCP"]
+    WriteMCP --> Ledger
+    API --> Policy["Policy impact and precedent memory"]
+    Policy --> Ledger
+```
 
-Eight business tables implement or reserve the data boundaries. Alembic and LangGraph manage their own framework tables. The `policy_clauses.tokens_json` column reserves application tokenization data and the vector columns reserve dense embeddings. M1 selects a linked seed clause and validates its status and effective time. Search, investigation loops, MCP servers, approval, execution, policy changes, and experiments are later milestones.
+## Investigation and evidence
 
-This Compose profile is a local demonstration. The app binds to loopback and the database is reachable only through the Compose network. Its database uses developer-local trust authentication. The API keeps a run open until the graph finishes. A process exit can leave partial trace/checkpoint data, and M1 does not expose a resume endpoint.
+The LangGraph parent graph loads a case and starts a bounded child investigation. The planner selects evidence operations from a typed list, with at most five steps. The read MCP returns paid and refunded amounts, shipment or bill identifiers, objective timelines, and aggregated risk. Supplemental images are deterministic generated PNGs. The vision provider reads the pixels before the graph compares extracted fields with the MCP record. Mismatches, unreadable evidence, insufficient data, and exhausted budgets lead to a persisted manual hold.
+
+Policy Markdown keeps parent sections, scope conditions, and exception clauses. PostgreSQL restricts retrieval by status, domain, policy epoch, and effective interval. The application calculates Okapi BM25 over jieba tokens with protected identifiers, retrieves cosine neighbors through pgvector, fuses ranks with RRF, and reranks with BGE. Applicability and specificity determine the entitlement and the disposition records excluded clauses.
+
+Raw evidence uses normalized UTF-8/LF, SHA-256, and immutable database records. A citation carries the evidence ID and exact Unicode code-point range `[start, end)`. Context budgets apply to instructions, claim, policies, and tool views. Folding retains each evidence ID for reopening. The workbench displays a conservative UTF-8 byte bound for context and the provider's usage separately.
+
+The graph independently checks the requested amount, paid balance, policy cap, and compensation ceiling. Failed validation gives the model up to two repair attempts. Review snapshots preserve the chosen clauses, original evidence, applicable limits and previous-version differences.
+
+## Review and fulfillment
+
+Approval acquires a shared policy-epoch lock and the case row before validating the requested revision, review status, current policy coverage, and freeze flag. A manual adjustment receives a new immutable revision in the same transaction. A conflict returns HTTP 409 with the current dossier. Chargeback and withdrawal use the same case lock.
+
+The approval transaction creates deterministic action keys and hashes from the approved revision. A read-only dispatcher submits these actions to the isolated MCP. The fulfillment transaction reacquires the case and order locks, validates the approved snapshot and payload, and rechecks remaining cash. It posts the ledger change and durable receipt together. A repeated key returns the original receipt. Refund, compensation, and notification run in sequence with progress recorded per action.
+
+Compose separates the evidence and fulfillment networks. The app and evidence MCP hold database roles with no order-refund privilege. The execution MCP receives a dedicated token and a restricted ledger role. The bootstrap service owns migrations and receives the administrative credential for its short startup job.
+
+## Policy impact and learning
+
+A new policy retrieves similar current clauses through pgvector and asks the reasoning provider for structured semantic overrides. An exclusive policy lock publishes the new epoch and marks affected reviews stale in the same database transaction. The coordinator queues only matched cases and records skip counts. Unaffected reviews retain their revisions and acquire the updated approval coverage. Recomputed cases carry a field-level before/after Diff.
+
+An approved manual override can be queued for distillation. A unique source revision makes retries idempotent. Precedent search uses vector similarity and skips the same source case, revoked memories, held-out sources, and records created after the run snapshot. Current caps remain authoritative. Operators can export reviewed candidates in JSONL.
+
+Case locks also serialize the sequences of committed SSE events. The timeline reconnects from its cursor, and clients may send `Last-Event-ID`. Revisions, evidence, receipts, cases, and graph checkpoints persist in PostgreSQL across restarts.
+
+## Provider and offline boundaries
+
+Live and Replay use the same validated response envelopes. Request keys hash the version, operation, and canonical request. A replay entry carries a response checksum. The recorder coalesces identical calls across cases and errors on conflicting responses to one request.
+
+The sealed Compose override clears provider keys and makes all networks internal. The loopback relay forwards TCP streams through the local Docker control channel to the application container's loopback interface. The container retains its internal-only network routes. The evaluation harness uses a separate disposable database, marks its sample split at ingestion, and keeps ablation outputs outside the production approval path.

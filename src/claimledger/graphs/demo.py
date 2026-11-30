@@ -56,7 +56,9 @@ def proposal_request(run: RunInput) -> Wire:
     return chat_request(SYSTEM, prompt)
 
 
-def verify_proposal(run: RunInput, draft: ProposalDraft) -> Proposal:
+def verify_proposal(
+    run: RunInput, draft: ProposalDraft, *, enforce_amounts: bool = True
+) -> Proposal:
     if draft.clause_id != run.clause_id:
         raise RunRejected("wrong_clause")
     original = run.policy_evidence.norm_text_utf8_lf
@@ -71,7 +73,7 @@ def verify_proposal(run: RunInput, draft: ProposalDraft) -> Proposal:
     )
     citation.verify(run.policy_evidence)
     violations = check_refund(draft.refund_cents, run.limits)
-    if violations:
+    if enforce_amounts and violations:
         raise RunRejected(",".join(violations))
     return Proposal(
         refund_cents=draft.refund_cents,

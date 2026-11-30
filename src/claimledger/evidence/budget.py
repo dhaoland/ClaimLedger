@@ -38,7 +38,13 @@ class ContextBudgetManager:
         return len(text.encode("utf-8"))
 
     def prepare(
-        self, instructions: str, claim: str, policy: str, evidence: list[EvidenceItem]
+        self,
+        instructions: str,
+        claim: str,
+        policy: str,
+        evidence: list[EvidenceItem],
+        *,
+        fold: bool = True,
     ) -> ContextView:
         protected: dict[Partition, str] = {
             "instructions": instructions,
@@ -48,12 +54,14 @@ class ContextBudgetManager:
         fixed = 0
         for name, text in protected.items():
             count = self.tokens(text)
-            if count > self.budgets[name]:
+            if fold and count > self.budgets[name]:
                 raise BudgetExhausted(f"{name}_budget")
             fixed += count
         originals = [ToolView(item.evidence_id, item.norm_text_utf8_lf) for item in evidence]
         sizes = [self.tokens(f"{item.evidence_id}\n{item.view}") for item in originals]
         raw = fixed + sum(sizes)
+        if not fold:
+            return ContextView(tuple(originals), raw, raw)
         views = originals.copy()
         for index in range(len(views)):
             if sum(sizes) <= self.budgets["tools"]:

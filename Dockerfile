@@ -17,5 +17,6 @@ RUN uv sync --locked --no-dev
 COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY fixtures/ fixtures/
+COPY evals/ evals/
 COPY --from=web /work/dist web/dist
 CMD ["uvicorn", "claimledger.api.app:app", "--host", "0.0.0.0", "--port", "8460"]

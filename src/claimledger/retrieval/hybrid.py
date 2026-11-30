@@ -72,6 +72,28 @@ class HybridSearch:
         self.provider = provider
         self.tokenizer = tokenizer
 
+    async def plain(self, query: str, domain: str, epoch: int) -> SearchResult:
+        async with self.pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    f"""
+                    SELECT {COLUMNS} FROM policy_clauses
+                    WHERE policy_epoch <= %s AND scope_json->>'domain' = %s ORDER BY clause_id
+                    """,
+                    (epoch, domain),
+                )
+            ).fetchall()
+        words = set(self.tokenizer.tokens(query))
+        items = [Candidate.model_validate(row) for row in rows]
+        ranked = sorted(
+            items,
+            key=lambda item: (
+                -sum(word in item.norm_content.lower() for word in words),
+                item.clause_id,
+            ),
+        )
+        return SearchResult(ranked, [])
+
     async def search(
         self,
         query: str,

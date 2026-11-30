@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "case_id": "CL-1001",
+      "order_id": "ORDER-1001",
+      "domain_type": "goods",
+      "title": "咖啡机漏水售后争议",
+      "customer_claim": "咖啡机签收第 12 天出现漏水，申请按商品原价退回 500 元。随单赠品已拆封。",
+      "requested_cents": 50000,
+      "paid_cents": 42000,
+      "refunded_cents": 0,
+      "item_name": "咖啡机与随单赠品",
+      "batch_code": "2026-11-B4",
+      "clause_id": "C-102",
+      "policy_cap_cents": 38500,
+      "policy_content": "售后处理规则 📄\n已拆封赠品扣除 35 元，本案现金退款上限为 385 元。\n",
+      "ledger_content": "实付 420 元，历史退款 0 元。\n咖啡机出库批次为 2026-11-B4，随单赠品已拆封。\n",
+      "baseline_quote": "已拆封赠品扣除 35 元，本案现金退款上限为 385 元。",
+      "baseline_rationale": "按现行售后规则扣除已拆封赠品 35 元，建议退还 385 元。"
+    },
+    {
+      "case_id": "CL-1002",
+      "order_id": "ORDER-1002",
+      "domain_type": "billing",
+      "title": "订阅费用重复计收",
+      "customer_claim": "同一服务期出现重复计费，申请退回 120 元。此前已退回 30 元。",
+      "requested_cents": 12000,
+      "paid_cents": 15000,
+      "refunded_cents": 3000,
+      "item_name": "线上服务订阅",
+      "clause_id": "B-210",
+      "policy_cap_cents": 12000,
+      "policy_content": "订阅计费规则 📄\n重复计收部分按账单核退，本案本次现金退款上限为 120 元。\n",
+      "ledger_content": "订阅账单实付 150 元，历史退款 30 元。\n当前可退实付余额为 120 元。\n",
+      "baseline_quote": "重复计收部分按账单核退，本案本次现金退款上限为 120 元。",
+      "baseline_rationale": "核对账单及已退历史后，剩余可退余额与条款上限均为 120 元。"
+    }
+  ]
+}

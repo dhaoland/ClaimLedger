@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "sample_id": "ledger-partial-refund",
+      "case_id": "CL-1002",
+      "dimension": "ledger_balance",
+      "split": "development",
+      "checks": ["subtract_prior_refunds", "enforce_policy_cap"]
+    }
+  ]
+}

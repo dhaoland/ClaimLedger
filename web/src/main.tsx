@@ -1,0 +1,148 @@
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Button } from '@/components/ui/button'
+import { api, casePath, type CaseSummary, type Dossier, type Evidence, type Revision, type Span } from './api'
+import { useTrace } from './use-trace'
+import './index.css'
+
+const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } })
+const statusLabel = { open: '待研判', review: '待复核' }
+const domainLabel = { goods: '实物售后', billing: '订阅账单' }
+const connectionLabel = { connecting: '连接中', connected: '已连接', retrying: '正在重连', paused: '已暂停' }
+const eventLabel: Record<string, string> = {
+  'run.started': '开始研判',
+  'case.loaded': '已读取案卷与现行条款',
+  'provider.completed': '模型已返回建议',
+  'guard.accepted': '两项金额校验通过',
+  'revision.saved': '案卷版本已保存',
+  'run.rejected': '校验拦截',
+  'run.failed': '研判失败',
+}
+
+const errorLabel: Record<string, string> = {
+  ledger_balance: '建议金额超过账本剩余余额',
+  policy_cap: '建议金额超过现行条款上限',
+  wrong_clause: '引用了其他条款',
+  invalid_evidence_quote: '引用无法在原文唯一定位',
+  invalid_proposal: '模型建议不符合结构约定',
+  policy_inactive: '条款当前未生效',
+  policy_evidence_mismatch: '条款与证据原文不一致',
+  inputs_changed: '研判期间条款或金额发生变化',
+  provider_error: '模型服务或回放请求失败',
+  internal_error: '研判遇到内部错误',
+}
+
+const errorText = (code: string) => code.split(',').map((part) => errorLabel[part] ?? part).join('、')
+
+function money(cents: number) {
+  const value = BigInt(cents)
+  return `¥${(value / 100n).toLocaleString('zh-CN')}.${(value % 100n).toString().padStart(2, '0')}`
+}
+
+function EvidenceCard({ item, citation }: { item: Evidence; citation?: Span }) {
+  const points = Array.from(item.norm_text_utf8_lf)
+  const matching = citation?.evidence_id === item.evidence_id ? citation : undefined
+  return <details className="evidence" open={matching !== undefined}>
+    <summary>{item.source_type === 'POLICY' ? '条款原文' : '取证记录'} <code>{item.evidence_id}</code></summary>
+    <pre>{matching ? <>{points.slice(0, matching.start).join('')}<mark>{points.slice(matching.start, matching.end).join('')}</mark>{points.slice(matching.end).join('')}</> : item.norm_text_utf8_lf}</pre>
+    {matching && <p className="evidence-offset">原文区间 <code>[{matching.start}, {matching.end})</code> · Unicode 码点</p>}
+  </details>
+}
+
+function ActiveCase({ id }: { id: string }) {
+  const cache = useQueryClient()
+  const dossier = useQuery({ queryKey: ['dossier', id], queryFn: () => api<Dossier>(casePath(id)) })
+  const trace = useTrace(id)
+  const run = useMutation({
+    mutationFn: () => api<Revision>(`${casePath(id)}/runs`, { method: 'POST' }),
+    onSuccess: async () => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['dossier', id] }),
+        cache.invalidateQueries({ queryKey: ['cases'] }),
+      ])
+    },
+  })
+  const data = dossier.data
+  const proposal = data?.revision?.proposal
+
+  return <>
+    <main className="panel dossier" aria-busy={dossier.isPending}>
+      {dossier.isPending && <p>正在加载案卷</p>}
+      {dossier.isError && <p role="alert" className="error">案卷加载失败 · {dossier.error.message}</p>}
+      {data && <>
+        <div className="heading-row">
+          <div><p className="case-reference"><code>{data.case.case_id}</code> <span>{domainLabel[data.case.domain_type]}</span></p>
+            <h2>{data.case.title}</h2></div>
+          <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '研判中…' : '运行研判'}</Button>
+        </div>
+        <p className="claim">{data.case.customer_claim}</p>
+        {run.isError && <p role="alert" className="error">{errorText(run.error.message)}</p>}
+        <dl className="money-grid">
+          <div><dt>客户申请</dt><dd>{money(data.case.requested_cents)}</dd></div>
+          <div><dt>账本剩余</dt><dd>{money(data.limits.paid_cents - data.limits.refunded_cents)}</dd></div>
+          <div><dt>条款上限</dt><dd>{money(data.limits.policy_cap_cents)}</dd></div>
+        </dl>
+        <section className="proposal">
+          <div className="heading-row"><h3>退款建议</h3>{data.revision && <code>Revision {data.revision.rev_number}</code>}</div>
+          {proposal ? <>
+            <p className="refund" data-testid="proposed-refund">{money(proposal.refund_cents)}</p>
+            <p>{proposal.rationale}</p>
+            <p className="evidence-offset">引用条款 <code>{proposal.clause_id}</code> · 规则版本 {data.revision?.policy_epoch}</p>
+          </> : <p className="muted">运行研判后查看金额、依据与案卷版本。</p>}
+        </section>
+        <section className="evidence-list" aria-label="原始证据">
+          <h3>原始证据</h3>
+          {data.evidence.map((item) => <EvidenceCard key={`${item.evidence_id}/${data.revision?.revision_id ?? ''}`} item={item} citation={proposal?.citation} />)}
+        </section>
+      </>}
+    </main>
+    <aside className="panel timeline" aria-label="运行时间线">
+      <div className="heading-row"><h2>运行时间线</h2>
+        <Button variant="outline" onClick={trace.toggle}>{trace.paused ? '恢复接收' : '暂停接收'}</Button>
+      </div>
+      <p className="connection" role="status"><span data-connected={trace.connection === 'connected'} />{connectionLabel[trace.connection]}</p>
+      {trace.events.length === 0 && <p className="muted">等待运行事件。</p>}
+      <ol className="trace-list">
+        {trace.events.map((event) => <li key={event.seq} data-seq={event.seq} data-event={event.node_name}>
+          <div><code>#{event.seq}</code><span>{eventLabel[event.node_name] ?? event.node_name}</span></div>
+          <small>{new Date(event.created_at).toLocaleTimeString('zh-CN')} · {event.run_id.slice(0, 8)}
+            {event.detail.mode && ` · ${event.detail.mode === 'replay' ? 'Replay' : 'Live'}`}
+            {event.detail.usage && ` · ${event.detail.usage.total_tokens} tokens`}
+            {event.detail.code && ` · ${errorText(event.detail.code)}`}</small>
+        </li>)}
+      </ol>
+    </aside>
+  </>
+}
+
+function App() {
+  const cases = useQuery({ queryKey: ['cases'], queryFn: () => api<CaseSummary[]>('/cases') })
+  const health = useQuery({ queryKey: ['health'], queryFn: () => api<{ provider: 'replay' | 'live' }>('/health') })
+  const [selection, setSelection] = useState<string>()
+  const active = selection ?? cases.data?.[0]?.case_id
+
+  return <>
+    <header className="masthead">
+      <div className="wordmark"><span aria-hidden="true">CL</span><h1>ClaimLedger</h1></div>
+      {health.data && <span className="mode">{health.data.provider === 'replay' ? 'Replay · 离线回放' : 'Live · 在线推理'}</span>}
+    </header>
+    <div className="workbench">
+      <nav className="panel queue" aria-label="争议队列">
+        <h2>争议队列</h2>
+        {cases.isPending && <p className="muted">正在加载案件</p>}
+        {cases.isError && <p role="alert" className="error">案件加载失败 · {cases.error.message}</p>}
+        {cases.data?.length === 0 && <p className="muted">暂无案件</p>}
+        {cases.data?.map((item) => <button type="button" key={item.case_id} className="case-card"
+          aria-pressed={item.case_id === active} onClick={() => setSelection(item.case_id)}>
+          <span className="card-meta"><code>{item.case_id}</code><span>{statusLabel[item.status]}</span></span>
+          <strong>{item.title}</strong>
+          <span className="card-meta">{domainLabel[item.domain_type]}<span>{money(item.requested_cents)}</span></span>
+        </button>)}
+      </nav>
+      {active && <ActiveCase key={active} id={active} />}
+    </div>
+  </>
+}
+
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><App /></QueryClientProvider>)

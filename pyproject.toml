@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "claimledger"
+version = "0.1.0"
+description = "An evidence-linked dispute review workbench"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.15,<2",
+    "fastapi>=0.116,<1",
+    "langgraph>=1,<2",
+    "langgraph-checkpoint-postgres>=3,<4",
+    "openai>=2,<3",
+    "psycopg[binary,pool]>=3.2,<4",
+    "pydantic>=2.11,<3",
+    "sqlalchemy>=2,<3",
+    "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["httpx>=0.28,<1", "pyright>=1.1.400,<2", "pytest>=8.4,<10", "ruff>=0.12,<1"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.pyright]
+include = ["src", "migrations", "tests", "evals"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "m1: offline contracts and optional PostgreSQL integration",
+    "live_smoke: opt-in calls to the configured DeepSeek endpoint",
+]

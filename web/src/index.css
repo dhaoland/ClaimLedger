@@ -1,0 +1,72 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --color-background: #f1f4f3;
+  --color-foreground: #1e2a28;
+  --color-primary: #214e44;
+  --color-primary-foreground: #ffffff;
+  --color-border: #d9e2de;
+  --color-muted: #edf4f1;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background, #f1f4f3);
+  color: var(--color-foreground, #1e2a28);
+  font-family: Inter, system-ui, 'Microsoft YaHei', sans-serif;
+}
+
+button { cursor: pointer; }
+button:disabled { cursor: wait; }
+code { font-size: .82em; font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+.masthead { display: flex; align-items: center; justify-content: space-between; padding: 1rem 2rem; border-bottom: 1px solid #d9e2de; background: white; }
+.wordmark { display: flex; align-items: center; gap: .65rem; }
+.wordmark span { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .5rem; background: #214e44; color: white; font: 600 .75rem ui-monospace, monospace; }
+.wordmark h1 { font-size: 1.2rem; font-weight: 700; letter-spacing: -.04em; }
+.mode { font-size: .8rem; color: #31594d; background: #edf4f1; border-radius: 2rem; padding: .35rem .75rem; }
+.workbench { display: grid; grid-template-columns: minmax(210px, .85fr) minmax(390px, 2.15fr) minmax(245px, 1fr); align-items: start; gap: 1rem; max-width: 1600px; margin: auto; padding: 1.25rem 2rem; }
+.panel { min-width: 0; border: 1px solid #d9e2de; border-radius: .9rem; background: white; padding: 1.15rem; }
+.queue h2, .timeline h2 { font-size: 1rem; font-weight: 700; }
+.queue h2 { margin-bottom: .8rem; }
+.case-card { display: grid; gap: .45rem; width: 100%; border: 1px solid #e1e8e5; border-radius: .6rem; padding: .75rem; margin-top: .55rem; text-align: left; }
+.case-card[aria-pressed='true'] { border-color: #719489; background: #edf4f1; }
+.case-card:hover { border-color: #719489; }
+.card-meta { display: flex; justify-content: space-between; gap: .5rem; color: #526760; font-size: .75rem; }
+.heading-row { display: flex; justify-content: space-between; align-items: center; gap: .65rem; }
+.heading-row button { flex-shrink: 0; }
+.dossier { padding: 1.35rem; }
+.dossier h2 { font-size: 1.45rem; font-weight: 700; }
+.case-reference { color: #4b655c; display: flex; align-items: baseline; gap: .6rem; margin-bottom: .25rem; font-size: .82rem; }
+.claim { margin: .9rem 0 1.1rem; color: #394b45; }
+.money-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; }
+.money-grid div { padding: .6rem; border: 1px solid #e1e8e5; border-radius: .55rem; }
+.money-grid dt { font-size: .8rem; color: #526760; }
+.money-grid dd { font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.proposal { margin: 1rem 0; padding: .8rem .9rem; background: #edf4f1; border-radius: .6rem; }
+.proposal h3, .evidence-list h3 { font-size: .95rem; font-weight: 700; }
+.proposal p { margin-top: .25rem; }
+.refund { font-size: 1.6rem; font-weight: 700; color: #214e44; }
+.evidence { margin-top: .5rem; padding: .65rem; border: 1px solid #e1e8e5; border-radius: .55rem; }
+.evidence summary { cursor: pointer; font-size: .9rem; font-weight: 600; }
+.evidence pre { margin-top: .55rem; white-space: pre-wrap; font: inherit; font-size: .9rem; overflow-wrap: anywhere; }
+.evidence-offset, .muted { color: #4f655c; font-size: .8rem; }
+mark { background: #ffefb8; color: inherit; border-radius: .15rem; }
+.connection { display: flex; align-items: center; gap: .4rem; color: #4f655c; margin: .7rem 0; font-size: .82rem; }
+.connection span { width: .48rem; height: .48rem; border-radius: 50%; background: #9da7a3; }
+.connection span[data-connected='true'] { background: #287c64; }
+.trace-list { display: grid; gap: .6rem; max-height: 70vh; overflow: auto; }
+.trace-list li { border-left: 2px solid #d9e2de; padding-left: .55rem; font-size: .9rem; }
+.trace-list li div { display: flex; gap: .45rem; align-items: baseline; }
+.trace-list small { color: #4f655c; overflow-wrap: anywhere; }
+.error { color: #9f2424; margin: .5rem 0; }
+
+@media (max-width: 980px) {
+  .masthead { padding-inline: 1rem; }
+  .workbench { grid-template-columns: minmax(215px, 1fr) minmax(340px, 2fr); padding-inline: 1rem; }
+  .timeline { grid-column: 2; }
+}
+
+@media (max-width: 630px) {
+  .workbench { grid-template-columns: minmax(0, 1fr); }
+  .timeline { grid-column: auto; }
+}

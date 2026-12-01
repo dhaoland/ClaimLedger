@@ -6,7 +6,7 @@ test('investigation verifies the image and holds a contradictory order', async (
   await page.getByRole('button', { name: '运行研判' }).click()
   await expect(page.getByText('凭证与台账吻合', { exact: true })).toBeVisible()
   await expect(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
-  await expect(page.getByText('· vision', { exact: false }).first()).toBeVisible()
+  await expect(page.locator('[data-thinking="vision"]').first()).toBeVisible()
 
   await page.getByRole('button', { name: /凭证与订单错配/ }).click()
   await expect(page.getByRole('heading', { name: '凭证与订单错配' })).toBeVisible()

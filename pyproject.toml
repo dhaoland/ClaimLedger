@@ -47,5 +47,5 @@ markers = [
     "m3: approval and isolated fulfillment",
     "m4: policy impact and precedent memory",
     "m5: offline assessment and evaluation isolation",
-    "live_smoke: opt-in calls to the configured DeepSeek endpoint",
+    "live_smoke: opt-in calls to the configured live model endpoints",
 ]

@@ -1,5 +1,6 @@
 import json
 from collections.abc import Iterable
+from contextvars import ContextVar
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -8,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 type Wire = dict[str, Any]
 type Operation = Literal["chat", "embed", "rerank"]
+type RecordingOrigin = Literal["synthetic_baseline", "sanitized_live_smoke", "sanitized_live"]
 FORMAT_VERSION = 1
+recording_scope = ContextVar("recording_scope", default="")
 
 
 class ProviderError(RuntimeError):
@@ -31,7 +34,10 @@ def fingerprint(value: Wire) -> str:
 
 
 def request_key(operation: Operation, request: Wire) -> str:
-    return fingerprint({"operation": operation, "version": FORMAT_VERSION, "body": request})
+    key = {"operation": operation, "version": FORMAT_VERSION, "body": request}
+    if operation == "chat" and (scope := recording_scope.get()):
+        key["scope"] = scope
+    return fingerprint(key)
 
 
 class Entry(BaseModel):
@@ -47,14 +53,16 @@ class Recording(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     version: Literal[1]
-    origin: Literal["synthetic_baseline", "sanitized_live_smoke"]
+    origin: RecordingOrigin
     entries: list[Entry] = Field(min_length=1)
 
 
 class ReplayTransport:
     def __init__(self, path: Path) -> None:
+        self.misses: set[str] = set()
         try:
             recording = Recording.model_validate_json(path.read_bytes())
+            self.origin = recording.origin
             self.entries: dict[str, Entry] = {}
             for entry in recording.entries:
                 if entry.request_sha256 in self.entries:
@@ -66,15 +74,19 @@ class ReplayTransport:
             raise ReplayError("invalid replay recording") from error
 
     async def exchange(self, operation: Operation, request: Wire) -> Wire:
-        entry = self.entries.get(request_key(operation, request))
+        key = request_key(operation, request)
+        entry = self.entries.get(key)
         if entry is None or entry.operation != operation:
+            self.misses.add(key)
             raise ReplayError("no recording matches this provider request")
+        if entry.response.get("error") == "provider_error":
+            raise ProviderError("recorded live provider failure")
         return entry.model_copy(deep=True).response
 
 
 def write_recording(
     path: Path,
-    origin: Literal["synthetic_baseline", "sanitized_live_smoke"],
+    origin: RecordingOrigin,
     calls: Iterable[tuple[Operation, Wire, Wire]],
     *,
     compact: bool = False,
@@ -91,9 +103,17 @@ def write_recording(
         if previous is not None and previous.response_sha256 != entry.response_sha256:
             raise ReplayError("conflicting replay responses for the same provider request")
         entries[entry.request_sha256] = entry
-    recording = Recording(version=FORMAT_VERSION, origin=origin, entries=list(entries.values()))
-    path.write_text(
+    save_entries(path, origin, entries.values(), compact=compact)
+
+
+def save_entries(
+    path: Path, origin: RecordingOrigin, entries: Iterable[Entry], *, compact: bool
+) -> None:
+    recording = Recording(version=FORMAT_VERSION, origin=origin, entries=list(entries))
+    pending = path.with_suffix(path.suffix + ".tmp")
+    pending.write_text(
         recording.model_dump_json(indent=None if compact else 2) + "\n",
         encoding="utf-8",
         newline="\n",
     )
+    pending.replace(path)

@@ -3,7 +3,7 @@
   "origin": "synthetic_baseline",
   "entries": [
     {
-      "request_sha256": "559474f056aa73c4d84c047f2a8ad9eea0e2f89da8766c6d4d66cbc1de8f0cb5",
+      "request_sha256": "f04876ed19693d34b1803f0352478f8d52d439ad0820d7532f86d7289e800c22",
       "response_sha256": "1a25e128799a02e1a034eaa7d271f2ca38322674afd6f77a07fbcf517d49f101",
       "operation": "chat",
       "response": {
@@ -32,7 +32,7 @@
       }
     },
     {
-      "request_sha256": "d1c31597485395a09b65fcc6d0795eabf364c8571b11c83dbe3534a1e636437a",
+      "request_sha256": "1ba48ffb213e9580df8ece8395ab971eecfcfa7f3a6aa7efd04518e829032b79",
       "response_sha256": "0911759e0ba6b3ae0f9e57f266657cb72fd83dc0a2778d6d0f75f95bdf153722",
       "operation": "chat",
       "response": {

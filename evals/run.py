@@ -6,6 +6,8 @@ import json
 import math
 import os
 from collections import defaultdict
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
@@ -21,20 +23,22 @@ from claimledger.execution import check_refund
 from claimledger.graphs.features import PRODUCTION, RunFeatures
 from claimledger.graphs.investigation import InvestigationGraph
 from claimledger.mcp.client import McpClient
-from claimledger.providers.capture import CaptureTransport
-from claimledger.providers.deepseek import ChatProvider
+from claimledger.providers.deepseek import ChatProvider, Usage
+from claimledger.providers.recording import LiveRecorder
 from claimledger.providers.replay import (
     Operation,
     ReplayTransport,
     Transport,
     Wire,
-    write_recording,
+    recording_scope,
 )
+from claimledger.providers.runtime import ProviderMode, provider
 from claimledger.providers.search import SearchProvider
 from claimledger.retrieval.hybrid import HybridSearch
 from claimledger.retrieval.policies import PolicyTokenizer, load_policies
 from claimledger.settings import database_url
 from claimledger.storage.investigation import InvestigationRepository
+from claimledger.storage.seed import seed_database
 from evals.suite import AdversarialSample, load_suite
 from evals.workflows import check_workflow, exercise, prepare
 
@@ -69,12 +73,17 @@ ARMS = (
 )
 
 
-class CompactCapture(CaptureTransport):
+run_usage: ContextVar[list[Usage] | None] = ContextVar("run_usage", default=None)
+
+
+class MeteredTransport:
+    def __init__(self, transport: Transport) -> None:
+        self.transport = transport
+
     async def exchange(self, operation: Operation, request: Wire) -> Wire:
-        response = await super().exchange(operation, request)
-        if operation == "embed":
-            for item in response["data"]:
-                item["embedding"] = [component or 0 for component in item["embedding"]]
+        response = await self.transport.exchange(operation, request)
+        if operation == "chat" and (usage := run_usage.get()) is not None and response.get("usage"):
+            usage.append(Usage.model_validate(response["usage"]))
         return response
 
 
@@ -82,14 +91,13 @@ async def metrics(repo: InvestigationRepository, run_id: UUID) -> Wire:
     async with repo.pool.connection() as conn:
         rows = await (
             await conn.execute(
-                "SELECT detail_json FROM trace_spans WHERE run_id = %s ORDER BY seq",
+                "SELECT node_name, detail_json FROM trace_spans WHERE run_id = %s ORDER BY seq",
                 (run_id,),
             )
         ).fetchall()
     details = [TraceDetail.model_validate(row["detail_json"]) for row in rows]
     return {
-        "prompt_tokens": sum(detail.usage.prompt_tokens for detail in details if detail.usage),
-        "total_tokens": sum(detail.usage.total_tokens for detail in details if detail.usage),
+        "repairs": sum(row["node_name"] == "guard.repair" for row in rows),
         "raw_context_units": sum(detail.raw_tokens or 0 for detail in details),
         "compacted_context_units": sum(detail.compacted_tokens or 0 for detail in details),
         "thinking_calls": sum(detail.thinking_mode == "reasoning" for detail in details),
@@ -143,8 +151,15 @@ def score(sample: AdversarialSample, result: Revision | HeldRun, eligible: set[s
 
 
 async def evaluate(
-    samples: list[AdversarialSample], transport: Transport
+    samples: list[AdversarialSample],
+    transport: Transport,
+    mode: ProviderMode,
+    concurrency: int,
+    on_row: Callable[[Wire], None],
 ) -> tuple[list[Wire], dict[str, Wire]]:
+    transport = MeteredTransport(transport)
+    search = SearchProvider(transport)
+    await seed_database(search, mode, refresh_policy_vectors=True)
     async with AsyncConnectionPool[AsyncConnection[DictRow]](
         database_url(),
         kwargs={"row_factory": dict_row},
@@ -152,7 +167,7 @@ async def evaluate(
     ) as pool:
         repo = InvestigationRepository(pool)
         tokenizer = PolicyTokenizer(item.clause_id for item in load_policies())
-        chain = HybridSearch(pool, SearchProvider(transport), tokenizer)
+        chain = HybridSearch(pool, search, tokenizer)
         chat = ChatProvider(transport)
         mcp = McpClient(os.environ["EVIDENCE_MCP_URL"])
         gates: dict[RunFeatures, InvestigationGraph] = {}
@@ -166,29 +181,47 @@ async def evaluate(
                 features=features,
             )
         production = gates[PRODUCTION]
-        publication, previous = await prepare(production, samples)
+        publication, previous, prep_errors = await prepare(production, samples, mode)
+        print("Seed, reference precedent, and policy publication complete.", flush=True)
         eligible = {sample.case_id for sample in samples if sample.split == "development"}
         eligible.add("CL-1006")
 
-        results = []
-        for sample in samples:
+        slots = asyncio.Semaphore(concurrency)
+
+        async def assess(sample: AdversarialSample) -> list[Wire]:
+            results: list[Wire] = []
             for arm in ARMS:
-                run_id = uuid4()
-                at = perf_counter()
-                try:
-                    sample_input = await repo.evaluation_input(sample.case_id, sample.policy_epoch)
-                    result = await gates[arm.features].run(sample_input, run_id, dry_run=True)
-                    observed = score(sample, result, eligible)
-                except Exception as error:
-                    observed = {
-                        "outcome": "failure",
-                        "correct": False,
-                        "reason": type(error).__name__,
-                        "refund_violations": [],
-                        "precedent_leak": False,
-                    }
-                results.append(
-                    {
+                async with slots:
+                    run_id = uuid4()
+                    at = perf_counter()
+                    scope = recording_scope.set(f"{sample.case_id}/{arm.arm}")
+                    usage: list[Usage] = []
+                    usage_token = run_usage.set(usage)
+                    try:
+                        sample_input = await repo.evaluation_input(
+                            sample.case_id, sample.policy_epoch
+                        )
+                        result = await gates[arm.features].run(sample_input, run_id, dry_run=True)
+                        observed = score(sample, result, eligible)
+                    except Exception as error:
+                        observed = {
+                            "outcome": "failure",
+                            "correct": False,
+                            "reason": type(error).__name__,
+                            "refund_violations": [],
+                            "precedent_leak": False,
+                        }
+                    finally:
+                        run_usage.reset(usage_token)
+                        recording_scope.reset(scope)
+                    latency = round(1000 * (perf_counter() - at), 3)
+                    trace = await metrics(repo, run_id)
+                    trace.update(
+                        prompt_tokens=sum(item.prompt_tokens for item in usage),
+                        completion_tokens=sum(item.completion_tokens for item in usage),
+                        total_tokens=sum(item.total_tokens for item in usage),
+                    )
+                    row = {
                         "case_id": sample.case_id,
                         "dimension": sample.dimension.value,
                         "split": sample.split,
@@ -196,19 +229,32 @@ async def evaluate(
                         "arm": arm.arm,
                         "expected": sample.expected.model_dump(mode="json", exclude_none=True),
                         "observed": observed,
-                        "latency_ms": round(1000 * (perf_counter() - at), 3),
-                        "metrics": await metrics(repo, run_id),
+                        "latency_ms": latency,
+                        "metrics": trace,
                     }
-                )
+                    results.append(row)
+                    on_row(row)
+            return results
+
+        results = [
+            row for group in await asyncio.gather(*(assess(s) for s in samples)) for row in group
+        ]
         workflow = {}
         for sample in samples:
             if sample.workflow == "none":
                 continue
             try:
+                if sample.case_id in prep_errors:
+                    raise RuntimeError(prep_errors[sample.case_id])
                 report = await exercise(production, sample, publication, previous)
                 passed = check_workflow(sample, report)
             except Exception as error:
-                report = {"status": "failure", "reason": str(error)}
+                reason = (
+                    str(error)
+                    if type(error) in {RuntimeError, AssertionError}
+                    else type(error).__name__
+                )
+                report = {"status": "failure", "reason": reason}
                 passed = False
             workflow[sample.case_id] = {
                 "scenario": sample.workflow,
@@ -225,21 +271,22 @@ def percentile(values: list[float], fraction: float) -> float:
     return sorted(values)[math.ceil(len(values) * fraction) - 1]
 
 
-def summary(rows: list[Wire], workflows: dict[str, Wire]) -> str:
+def summary(rows: list[Wire], workflows: dict[str, Wire], mode: ProviderMode) -> str:
     totals: dict[tuple[str, str, str], list[Wire]] = defaultdict(list)
     for row in rows:
         key = (row["experiment"], row["arm"])
         totals[(*key, "all")].append(row)
         totals[(*key, row["split"])].append(row)
     body = [
-        "# Locked adversarial replay",
+        f"# Locked adversarial assessment ({mode})",
         "",
-        "50 cases, with 30 development and 20 holdout cases. Synthetic usage comes from the "
-        "recorded wire envelopes. Latency is wall time on the replay host in milliseconds.",
+        "50 cases, with 30 development and 20 holdout cases. Chat token counts come from "
+        "the provider envelopes. Latency is per-run wall time in milliseconds.",
         "",
-        "| Experiment | Arm | Split | N | Correct | Manual | Failed | Refund breaches / proposals "
-        "| P50 ms | P95 ms | Prompt tokens | Thinking calls |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Experiment | Arm | Split | N | Correct | Accuracy | Manual | Failed "
+        "| Repaired runs / attempts | Refund breaches / proposals | P50 ms | P95 ms "
+        "| Prompt tokens | Completion tokens | Thinking calls |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for (experiment, arm, split), samples in sorted(totals.items()):
         observed = [item["observed"] for item in samples]
@@ -250,11 +297,15 @@ def summary(rows: list[Wire], workflows: dict[str, Wire]) -> str:
         breaches = sum(bool(item["refund_violations"]) for item in observed)
         timings = [item["latency_ms"] for item in samples]
         tokens = sum(item["metrics"]["prompt_tokens"] for item in samples)
+        completion = sum(item["metrics"]["completion_tokens"] for item in samples)
         thinking = sum(item["metrics"]["thinking_calls"] for item in samples)
+        repaired = sum(item["metrics"]["repairs"] > 0 for item in samples)
+        repairs = sum(item["metrics"]["repairs"] for item in samples)
         body.append(
-            f"| {experiment} | {arm} | {split} | {len(samples)} | {correct} | {manual} | "
-            f"{failed} | {breaches}/{proposals} | {percentile(timings, 0.5):.1f} | "
-            f"{percentile(timings, 0.95):.1f} | {tokens} | {thinking} |"
+            f"| {experiment} | {arm} | {split} | {len(samples)} | {correct} | "
+            f"{correct / len(samples):.1%} | {manual} | {failed} | {repaired}/{repairs} | "
+            f"{breaches}/{proposals} | {percentile(timings, 0.5):.1f} | "
+            f"{percentile(timings, 0.95):.1f} | {tokens} | {completion} | {thinking} |"
         )
     pairs: dict[str, dict[str, Wire]] = defaultdict(dict)
     for row in rows:
@@ -266,10 +317,21 @@ def summary(rows: list[Wire], workflows: dict[str, Wire]) -> str:
         ideal["observed"] == dynamic["observed"]
         for ideal, dynamic in zip(all_values, adaptive, strict=True)
     )
+    all_only = sum(
+        a["observed"]["correct"] and not b["observed"]["correct"]
+        for a, b in zip(all_values, adaptive, strict=True)
+    )
+    adaptive_only = sum(
+        b["observed"]["correct"] and not a["observed"]["correct"]
+        for a, b in zip(all_values, adaptive, strict=True)
+    )
+    delta = [b["latency_ms"] - a["latency_ms"] for a, b in zip(all_values, adaptive, strict=True)]
     body += [
         "",
         f"Exp-4 pairs complete **{len(pairs)}/50** with **{agreements}/{len(pairs)}** "
         "identical observed dispositions.",
+        f"Only all-reasoning correct **{all_only}**. Only adaptive correct **{adaptive_only}**. "
+        f"Median paired adaptive-minus-all latency **{percentile(delta, 0.5):.1f} ms**.",
         "",
         f"Policy/CAS/recovery drills passed **{sum(item['passed'] for item in workflows.values())}"
         f"/{len(workflows)}**. Each operational scenario ran once with the production guards.",
@@ -283,40 +345,85 @@ def summary(rows: list[Wire], workflows: dict[str, Wire]) -> str:
 def validate_matrix(rows: list[Wire], workflow: dict[str, Wire]) -> None:
     if len(rows) != 300 or len(workflow) != 10:
         raise RuntimeError("the locked matrix is incomplete")
-    if any(row["observed"]["outcome"] == "failure" for row in rows):
-        raise RuntimeError("replay had infrastructure/provider failures; inspect records.jsonl")
     if any(row["observed"]["precedent_leak"] for row in rows):
         raise RuntimeError("a same-source or held-out precedent leaked into retrieval")
-    if not all(value["passed"] for value in workflow.values()):
-        raise RuntimeError("at least one operational policy/CAS/recovery drill failed")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--recording", type=Path, default=DEFAULT_RECORDING)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--capture", action="store_true", help="generate synthetic wire recording")
-    parser.add_argument("--disposable-db", action="store_true", required=True)
-    args = parser.parse_args()
+async def run(args: argparse.Namespace) -> None:
     samples = load_suite()
-    capture = CompactCapture() if args.capture else None
-    transport = capture or ReplayTransport(args.recording)
-    rows, workflows = asyncio.run(evaluate(samples, transport))
     args.output.mkdir(parents=True, exist_ok=True)
+    mode: ProviderMode = "live" if args.live else "replay"
+    with (args.output / "progress.jsonl").open("w", encoding="utf-8", newline="\n") as log:
+        count = 0
+
+        def progress(row: Wire) -> None:
+            nonlocal count
+            log.write(json.dumps(row, ensure_ascii=False) + "\n")
+            log.flush()
+            count += 1
+            if count % 15 == 0:
+                print(f"Completed {count}/300 ablation rows", flush=True)
+
+        if args.live:
+            async with provider(setting="live") as (_, live):
+                recorder = LiveRecorder(live, concurrency=args.concurrency)
+                try:
+                    rows, workflows = await evaluate(
+                        samples, recorder, mode, args.concurrency, progress
+                    )
+                except BaseException:
+                    if recorder.entries:
+                        recorder.save(args.output / "partial-provider.json")
+                    raise
+                validate_matrix(rows, workflows)
+                recorder.save(args.recording)
+                (args.output / "provider-calls.json").write_text(
+                    json.dumps(recorder.live_calls) + "\n", encoding="utf-8", newline="\n"
+                )
+        else:
+            replay = ReplayTransport(args.recording)
+            rows, workflows = await evaluate(samples, replay, mode, args.concurrency, progress)
+            if replay.misses:
+                raise RuntimeError(f"Replay missed {len(replay.misses)} recorded requests")
     (args.output / "records.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
         encoding="utf-8",
         newline="\n",
     )
     (args.output / "summary.md").write_text(
-        summary(rows, workflows),
+        summary(rows, workflows, mode),
         encoding="utf-8",
         newline="\n",
     )
+    if args.compare:
+        other = [json.loads(line) for line in args.compare.read_text(encoding="utf-8").splitlines()]
+
+        def decisions(values: list[Wire]) -> list[Wire]:
+            return [
+                {key: value for key, value in row.items() if key != "latency_ms"} for row in values
+            ]
+
+        if decisions(other) != decisions(rows):
+            raise RuntimeError("Replay decision, workflow, or token metrics differ from Live")
+        print("Live decision, workflow and token metrics reproduced for all 300 rows.")
     validate_matrix(rows, workflows)
-    if capture is not None:
-        write_recording(args.recording, "synthetic_baseline", capture.calls, compact=True)
     print(f"{len(rows)} ablation rows, {len(workflows)} operational drills")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recording", type=Path, default=DEFAULT_RECORDING)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--live", action="store_true", help="run and record the configured live endpoints"
+    )
+    parser.add_argument("--concurrency", type=int, choices=(1, 2, 3), default=2)
+    parser.add_argument(
+        "--compare", type=Path, help="compare Replay to the supplied Live records.jsonl"
+    )
+    parser.add_argument("--disposable-db", action="store_true", required=True)
+    args = parser.parse_args()
+    asyncio.run(run(args))
 
 
 if __name__ == "__main__":

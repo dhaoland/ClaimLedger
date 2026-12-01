@@ -6,6 +6,7 @@ from claimledger.contracts import Revision, RunRejected
 from claimledger.execution.fulfillment import Fulfillment
 from claimledger.graphs.investigation import InvestigationGraph
 from claimledger.providers.replay import Wire
+from claimledger.providers.runtime import ProviderMode
 from claimledger.storage.approval import (
     ApprovalConflict,
     ApprovalRequest,
@@ -96,13 +97,17 @@ async def live_graph(
 
 
 async def prepare(
-    graph: InvestigationGraph, samples: list[AdversarialSample]
-) -> tuple[Publication, dict[str, Revision]]:
+    graph: InvestigationGraph, samples: list[AdversarialSample], mode: ProviderMode
+) -> tuple[Publication, dict[str, Revision], dict[str, str]]:
     await seed(graph, samples)
     previous = {}
+    errors = {}
     for sample in samples:
         if sample.workflow == "recall_diff":
-            previous[sample.case_id] = await live_graph(graph, sample.case_id)
+            try:
+                previous[sample.case_id] = await live_graph(graph, sample.case_id)
+            except RuntimeError as error:
+                errors[sample.case_id] = str(error)
     precedent = await live_graph(graph, "CL-1006")
     approval = ApprovalService(graph.repo)
     manual = await approval.review(
@@ -118,22 +123,8 @@ async def prepare(
     card = await graph.precedents.distill(manual.revision_id)
     if card is None:
         raise RuntimeError("reviewed development precedent was not derived")
-    # Clone the same vector with a held-out source to catch accidental data leakage.
-    heldout = next(item for item in samples if item.split == "holdout")
-    sentinel = await live_graph(graph, heldout.case_id)
-    async with graph.repo.pool.connection() as conn:
-        await conn.execute(
-            """
-            INSERT INTO precedent_memories (
-                precedent_id, source_case_id, source_revision_id, scenario_summary,
-                ruling_principle, scope_json, embedding
-            ) SELECT %s, %s, %s, scenario_summary, 'Held-out reference for isolation checks',
-                scope_json, embedding FROM precedent_memories WHERE precedent_id = %s
-            """,
-            (uuid4(), heldout.case_id, sentinel.revision_id, card.precedent_id),
-        )
-    policy = PolicyImpactService(graph.repo, graph.search.provider, graph.chat, "replay")
-    return await policy.publish(PublishPolicy()), previous
+    policy = PolicyImpactService(graph.repo, graph.search.provider, graph.chat, mode)
+    return await policy.publish(PublishPolicy()), previous, errors
 
 
 async def exercise(

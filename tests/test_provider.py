@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -9,13 +10,19 @@ from openai import AsyncOpenAI
 from claimledger.contracts import ProposalDraft
 from claimledger.graphs.demo import proposal_request, verify_proposal
 from claimledger.providers.baseline import baseline_calls
+from claimledger.providers.capture import CaptureTransport
 from claimledger.providers.deepseek import ChatProvider, DeepSeekTransport, Mode, chat_request
+from claimledger.providers.recording import LiveRecorder
 from claimledger.providers.replay import (
+    Operation,
     ProviderError,
     ReplayError,
     ReplayTransport,
+    Wire,
+    recording_scope,
     write_recording,
 )
+from claimledger.providers.search import SearchProvider
 from claimledger.settings import FIXTURES
 from claimledger.storage.seed import load_seed
 
@@ -65,6 +72,66 @@ def test_valid_checksum_does_not_override_response_contract(tmp_path: Path) -> N
     provider = ChatProvider(ReplayTransport(path))
     with pytest.raises(ProviderError, match="invalid or incomplete"):
         asyncio.run(provider.complete(request))
+
+
+def test_live_recording_scrubs_metadata_and_caches_embeddings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-credential-1234")
+    path = tmp_path / "live.json"
+    raw_calls: Counter[Operation] = Counter()
+    fixture = CaptureTransport()
+
+    class Live:
+        async def exchange(self, operation: Operation, request: Wire) -> Wire:
+            raw_calls[operation] += 1
+            if operation == "embed":
+                return await fixture.exchange(operation, request)
+            _, _, response = next(baseline_calls())
+            response["id"] = "provider-response-id"
+            response["choices"][0]["message"]["reasoning_content"] = "internal reasoning"
+            response["choices"][0]["message"]["content"] = json.dumps(
+                {"answer": "test-credential-1234 at C:/Users/sample/private.txt"}
+            )
+            return response
+
+    async def run() -> None:
+        recorder = LiveRecorder(Live())
+        search = SearchProvider(recorder)
+        first = await search.embed(["甲", "乙", "甲"])
+        assert first == [first[0], first[1], first[0]]
+        assert await search.embed(["乙", "甲"]) == [first[1], first[0]]
+        request = chat_request("Return a JSON object.", "Read the bundled case.")
+        for scope in ("run-a", "run-b"):
+            token = recording_scope.set(scope)
+            try:
+                result = await ChatProvider(recorder).complete(request)
+                assert result.reasoning_present
+                assert json.loads(result.content) == {"answer": "[redacted] at [redacted]"}
+            finally:
+                recording_scope.reset(token)
+        assert raw_calls == {"embed": 1, "chat": 2}
+        recorder.save(path)
+        raw = path.read_text(encoding="utf-8")
+        for private in (
+            "provider-response-id",
+            "internal reasoning",
+            "private.txt",
+            "test-credential",
+        ):
+            assert private not in raw
+        replay = ReplayTransport(path)
+        assert replay.origin == "sanitized_live"
+        assert await SearchProvider(replay).embed(["乙", "甲"]) == [first[1], first[0]]
+        token = recording_scope.set("run-a")
+        try:
+            assert (await ChatProvider(replay).complete(request)).reasoning_present
+        finally:
+            recording_scope.reset(token)
+        with pytest.raises(ReplayError, match="no recording matches"):
+            await ChatProvider(replay).complete(request)
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("mode", ["fast", "vision", "reasoning"])

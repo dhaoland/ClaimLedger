@@ -113,4 +113,4 @@ def test_approved_distillation_recall_revoke_and_holdout_isolation(
     assert revoked.json() == {"revoked": True}
     again = run(integration, "CL-1007")
     assert again["used_precedents"] == []
-    assert again["proposal"]["refund_cents"] == 12000
+    assert again["proposal"]["refund_cents"] == 11000

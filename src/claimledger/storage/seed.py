@@ -95,7 +95,9 @@ class InvestigationSeed(Contract):
     cases: list[OrderSeed]
 
 
-async def seed_database(search: SearchProvider, mode: ProviderMode) -> None:
+async def seed_database(
+    search: SearchProvider, mode: ProviderMode, *, refresh_policy_vectors: bool = False
+) -> None:
     initial = load_seed()
     expanded = InvestigationSeed.model_validate_json(
         (FIXTURES / "investigation-v2.json").read_bytes()
@@ -118,7 +120,11 @@ async def seed_database(search: SearchProvider, mode: ProviderMode) -> None:
                 await conn.execute("SELECT clause_id, embedding_origin FROM policy_clauses")
             ).fetchall()
         )
-        pending = [item for item in policies if existing.get(item.clause_id) != mode]
+        pending = [
+            item
+            for item in policies
+            if refresh_policy_vectors or existing.get(item.clause_id) != mode
+        ]
         if pending:
             vectors = await search.embed([item.search_text for item in pending])
             for item, vector in zip(pending, vectors, strict=True):

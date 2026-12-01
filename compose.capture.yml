@@ -1,0 +1,15 @@
+services:
+  migrate:
+    environment:
+      CLAIMLEDGER_PROVIDER: live
+      CLAIMLEDGER_CAPTURE_PATH: /recordings/m4-v1.json
+    volumes:
+      - ${CLAIMLEDGER_CAPTURE_DIR:?Set a writable capture directory}:/recordings
+  app:
+    command: ["uvicorn", "claimledger.api.app:app", "--host", "0.0.0.0", "--port", "8460", "--timeout-graceful-shutdown", "5"]
+    stop_grace_period: 15s
+    environment:
+      CLAIMLEDGER_PROVIDER: live
+      CLAIMLEDGER_CAPTURE_PATH: /recordings/m4-v1.json
+    volumes:
+      - ${CLAIMLEDGER_CAPTURE_DIR:?Set a writable capture directory}:/recordings

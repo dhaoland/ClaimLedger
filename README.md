@@ -1,61 +1,117 @@
 # ClaimLedger
 
-ClaimLedger is a three-column workbench for evidence-led dispute investigation, human review and transactional fulfillment. It investigates through read-only MCP, retrieves current policies, compares evidence with the ledger, and prepares an immutable decision for approval. The workbench shows the pending queue, source citations, revision differences, and an event timeline with reconnect support.
+*An open-source workbench for evidence-led dispute investigation, human review, and transactional fulfillment. Run the bundled cases offline or connect DeepSeek, Ollama, and vLLM for live inference.*
 
-## Start the workbench
+## 30 秒看懂
 
-Use Docker Desktop in Linux container mode or Docker Engine with Compose.
+ClaimLedger 面向二线争议与履约专员。它读取台账、核验图片标识、定位现行条款，生成带原文引用的退款建议。专员可以审阅、改判或冻结案件。发布新规后，系统圈选受影响的在途案，并保留每一版金额和条款的差异。
+
+![Live 工作台三栏视图，凭证匹配且初审退款 385 元](docs/assets/investigation.webp)
+
+| 演示 | 可核对的结果 |
+|---|---|
+| 多模态取证与履约 | [账单凭证校验、审批与履约回执](docs/assets/fulfillment.webp) |
+| 新规冲击波 | [咖啡机召回从 ¥385 重算为 ¥420 + ¥30 券](docs/assets/policy-impact.webp) |
+| 并发争议 | [外部拒付冻结后，旧页面审批收到 409](docs/assets/approval-conflict.webp) |
+| 人工改判 | [¥110 改判蒸馏为判例，相似案召回并核实前提](docs/assets/precedent.webp) |
+
+## 研判链路与事务边界
+
+| 设计 | 在工作台上的行为 |
+|---|---|
+| 假设驱动的调查子图 | LangGraph 在最多五步内选择只读 MCP 工具，获取金额台账、事件与出库身份，保留持久化检查点和转人工原因。 |
+| 视觉与台账交叉验证 | DeepSeek 读取合成凭证的序列号、批次或账单号，程序与客观记录逐字段比对。模糊或错配进入人工核查。 |
+| 上下文折叠与原文引用 | 四分区预算约束模型视图，保留证据句柄。引用用不可变 UTF-8/LF 原文的 Unicode `[start, end)` 区间校验。 |
+| 混合检索与双层记忆 | Markdown 条款树经效力和适用条件过滤，再用 jieba、Okapi BM25、pgvector、RRF 与 BGE 重排。单独的判例向量库按来源、时点和距离过滤。 |
+| 新规语义冲击波 | 模型识别语义覆盖关系，数据库事务发布新政策版本，圈选在途案并保存字段级 Diff。 |
+| 按需思考与实时追踪 | Fast、Vision、Reasoning 按节点切换。工作台以可续读 SSE 展示取证、模型路由、Token 和审批事件。 |
+
+金额统一用整数分。建议受实付剩余余额与现行条款上限约束，复核再校验版本、冻结标记和政策覆盖。获批动作经隔离的写 MCP 执行，`action_key` 绑定回执，使超时重试保持幂等。
+
+```mermaid
+flowchart LR
+    UI[三栏工作台] --> API[FastAPI / SSE]
+    API --> GRAPH[LangGraph 调查与裁决]
+    GRAPH --> READ[只读 MCP]
+    READ --> DB[(PostgreSQL 16 / pgvector)]
+    GRAPH --> HYBRID[BM25 / pgvector / RRF]
+    HYBRID --> DB
+    GRAPH --> PROVIDER[Live / Replay Provider]
+    HYBRID --> PROVIDER
+    PROVIDER --> DS[DeepSeek 文本 / 视觉 / 思考]
+    PROVIDER --> LOCAL[Ollama 向量 / vLLM 重排]
+    PROVIDER --> RECORD[脱敏请求摘要与响应回放]
+    API --> IMPACT[新规冲击波 / 判例蒸馏]
+    IMPACT --> GRAPH
+    API --> CAS[原子审批与 CAS]
+    CAS --> DB --> EXEC[任务执行器]
+    EXEC --> WRITE[受控写 MCP]
+    WRITE --> DB
+```
+
+## 真实模型评测
+
+50 条五维样本固定为 30 条开发集与 20 条留出集。`Exp-0` 到 `Exp-4` 共六个实验臂，覆盖 300 条裁决和 10 项政策、审批和故障恢复演练。完整计分规则、分组结果和复跑方式见 [评测说明](evals/README.md)。
+
+| 实验臂 | 正确 / 总数 | 转人工 / 失败 | 退款违规 / 建议 | P95 | Prompt/Completion |
+|---|---:|---:|---:|---:|---:|
+| Exp-0 · 朴素检索 | 25/50（50%） | 0/0 | 1/50 | 2.13 s | 24,134/5,765 |
+| Exp-1 · 混合检索 | 29/50（58%） | 0/0 | 4/50 | 2.94 s | 27,081/6,037 |
+| Exp-2 · 调查与护栏 | 46/50（92%） | 8/0 | 0/42 | 27.46 s | 123,720/96,240 |
+| Exp-3 · 折叠与判例 | 48/50（96%） | 9/1 | 0/40 | 27.02 s | 99,293/87,972 |
+| Exp-4 · 全程思考 | 49/50（98%） | 10/0 | 0/40 | 32.14 s | 100,846/84,803 |
+| Exp-4 · 按需思考 | 47/50（94%） | 10/1 | 0/39 | 13.16 s | 96,344/26,483 |
+
+政策、CAS 和恢复演练通过 **10/10**。50 对中 48 对的观测裁决相同。两臂均正确 47 对，仅全程思考正确 2 对，仅按需思考正确 0 对。全程思考与按需思考分别触发 230 和 26 次思考调用。逐案延迟差“按需 − 全程”的 P50 为 -8.96 秒。封网 Replay 逐条复现 300 条决策、演练结果和 Token 用量。
+
+判例治理使用两道门槛。校准后的余弦距离上限为 `0.225`。验证时，语义很近的反例仍可能明确否定原判例前提，因此裁决还须从当前陈述或台账核实同一特殊事实，例如何种已履约服务应从重复扣款中剔除。前提缺失时按现行成文条款和台账裁决。
+
+## 3 分钟免 Key 体验
+
+使用 Docker Desktop 的 Linux 容器或 Docker Engine with Compose。首次拉取镜像和安装构建依赖的耗时取决于网络。
 
 ```sh
 docker compose up -d --build --wait
 ```
 
-Open [http://127.0.0.1:8460](http://127.0.0.1:8460). Choose a case and select **运行研判**. The default mode uses synthetic Replay. Auto mode uses Live when both `DEEPSEEK_API_KEY` and `EMBEDDING_API_KEY` are configured. The first boot initializes PostgreSQL, applies migrations, and loads the versioned corpus. Named volumes retain verdicts and receipts across restarts. See [.env.example](.env.example) for configuration.
+打开 [本地工作台](http://127.0.0.1:8460)。未配置 `DEEPSEEK_API_KEY` 时，默认加载真实模型脱敏录包，数据库、检索、护栏、审批和模拟履约实际运行。
 
-### Try the four interactions
+1. 在 **咖啡机漏水售后争议** 运行研判，核对图片与台账。点 **发布新规**，查看 ¥385 → ¥420 + ¥30 券。
+2. 在 **附账单凭证的重复计收** 运行研判并批准，查看两条履约回执。
+3. 在 **订阅费用重复计收** 运行研判，再在第二个标签页打开同案并暂停时间线。在第一页注入拒付冻结，从旧页提交审批即可看到 409。
+4. 在 **归档账单的边缘争议** 调整到 ¥110，填写 `10 元为已履约项目，按已复核的重复扣费 110 元退款。`，勾选沉淀判例并批准。随后运行 **相似订阅账单争议** 查看召回。
 
-1. Open **附账单凭证的重复计收**. Run the investigation and approve the ¥120 decision. The refund and ruling receipt appear in the review column.
-2. Open **咖啡机漏水售后争议**. Run the investigation for ¥385, then select **发布新规**. The recall changes the decision to ¥420 plus a ¥30 coupon and displays the Diff.
-3. Run **订阅费用重复计收**. Leave the review open in one tab with its timeline paused. Open the case in another tab and select **注入拒付冻结**. Approval from the paused tab returns 409 and refreshes its dossier.
-4. Run **归档账单的边缘争议** and adjust the refund to ¥110. Enter `10 元为已履约项目，按已复核的重复扣费 110 元退款。` as the note. Select **沉淀判例并加入候选样本** and approve. The precedent appears in **查看判例库** and is retrieved when **相似订阅账单争议** is investigated.
+## Live 在线与封网验证
 
-Each step can be run on a fresh Replay volume. The bundled recording includes the demonstration inputs and the listed review note.
+复制 [.env.example](.env.example) 到 `.env` 并填写 `DEEPSEEK_API_KEY`。`auto` 随即选择 Live。宿主机需运行 Ollama 的 `qwen3-embedding:8b-q4_K_M` 和 vLLM 的 `bge-reranker-v2-m3`。
 
-## Keep the runtime sealed
+| 接口 | 宿主机默认 | Compose 默认 |
+|---|---|---|
+| `EMBEDDING_BASE_URL` → `/embeddings` | `http://127.0.0.1:11434/v1` | `http://host.docker.internal:11434/v1` |
+| `RERANK_BASE_URL` → `/rerank` | `http://127.0.0.1:8100/v1` | `http://host.docker.internal:8100/v1` |
 
-Build images while dependency registries are accessible, then start a fresh offline project and expose it on loopback through the Docker control channel.
+两端点的 API Key 独立且可留空，Embedding 显式请求 1024 维。Live 与 Replay 使用独立的 Compose 项目和卷，尤其是升级既有向量索引或替换模型时。
+
+```sh
+uv run --env-file .env --locked pytest -m live_smoke
+CLAIMLEDGER_PORT=8494 docker compose -p claimledger-live up -d --build --wait
+```
+
+在联网时构建镜像。封网配置将应用的所有网络设为 `internal`，浏览器经 Docker 控制通道上的本地中继访问。
 
 ```sh
 docker compose build migrate
 docker compose -f docker-compose.yml -f compose.offline.yml -p claimledger-offline up -d --no-build --wait
-python -m evals.offline_relay --project claimledger-offline --port 8460
+python -m evals.offline_relay --project claimledger-offline --port 8493
 ```
 
-Leave the relay running while using the browser. The offline override clears provider keys and makes all Compose networks internal. The relay streams browser traffic through Docker exec to the app's container loopback.
-
-## Verify
-
-Python 3.12, uv, Node 22.12+, and pnpm 10.15.1 run the local gates.
+另开终端运行 Playwright，使用新的封网卷验证完整演示。可设置 `CLAIMLEDGER_BROWSER_CHANNEL=msedge` 复用本机 Edge。
 
 ```sh
-uv sync --locked
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
-uv run pytest -m 'm1 or m2 or m3 or m4 or m5'
 pnpm --dir web install --frozen-lockfile
-pnpm --dir web typecheck
-pnpm --dir web build
-```
-
-Use a disposable Compose project with `CLAIMLEDGER_TEST_URL` and `CLAIMLEDGER_TEST_COMPOSE_PROJECT` for the full database and concurrency suite. Set `SIMULATE_COUPON_TIMEOUT=1` and `SIMULATE_REFUND_REPLY_LOSS=1` when starting that stack. The integration suite inserts independent test orders and temporarily restarts fulfillment services.
-
-Run Playwright against a separate fresh demo volume. Set `CLAIMLEDGER_BASE_URL` to the app URL, and use `CLAIMLEDGER_BROWSER_CHANNEL=msedge` if you want to use a local Edge installation. The sealed test requires a new offline project and `CLAIMLEDGER_OFFLINE_DEMO=1`.
-
-```sh
 pnpm --dir web exec playwright install chromium
-pnpm --dir web exec playwright test
-pnpm --dir web exec playwright test --grep offline-demo
+CLAIMLEDGER_BASE_URL=http://127.0.0.1:8493 CLAIMLEDGER_OFFLINE_DEMO=1 \
+  pnpm --dir web exec playwright test --grep offline-demo
 ```
 
-[Architecture](docs/architecture.md) · [Paired evaluation and replay](evals/README.md) · [Provider recordings](fixtures/replay/README.md)
+[详细架构](docs/architecture.md) · [真实评测与封网复跑](evals/README.md) · [工作台录制方法](fixtures/replay/README.md)

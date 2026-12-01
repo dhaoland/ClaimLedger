@@ -89,7 +89,7 @@ def chat_request(
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
         "thinking": {"type": "enabled" if mode == "reasoning" else "disabled"},
         "response_format": {"type": "json_object"},
-        "max_tokens": 6144 if mode == "reasoning" else 512,
+        "max_tokens": 6144 if mode == "reasoning" else 1024,
         "stream": False,
     }
     if mode == "reasoning":

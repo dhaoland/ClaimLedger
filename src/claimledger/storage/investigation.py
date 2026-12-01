@@ -331,3 +331,4 @@ class LedgerAmounts(Contract):
     gift_opened: bool | None = None
     category: str | None = None
     promotion: bool = False
+    fulfilled_nonrefundable_cents: Cents | None = None

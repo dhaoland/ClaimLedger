@@ -1,28 +1,103 @@
-# Locked adversarial evaluation
+# 真实模型五阶评测
 
-`adversarial-v2.jsonl` contains 50 independently labelled cases across five dimensions. Each dimension contributes six development and four holdout cases. The companion SHA-256 file locks case content and partition membership. The retained v1 manifest is the original contract fixture.
+固定数据集 [`adversarial-v2.jsonl`](adversarial-v2.jsonl) 含 50 条合成争议，覆盖台账余额、条款冲突、视觉身份、注入与长日志、政策及事务恢复五个维度。每维为 6 条开发集和 4 条留出集。加载器校验数据文件的 SHA-256 并核对两组样本数。
 
-The runner evaluates the same case and policy snapshot in each variant.
+## 实验配置
 
-| Experiment | Settings |
-| --- | --- |
-| Exp-0 | Plain text retrieval, fixed ledger reads, Fast text requests |
-| Exp-1 | Hybrid clause retrieval |
-| Exp-2 | Model-directed investigation, vision grounding, deterministic guards and reasoning for text nodes |
-| Exp-3 | Context folding and reviewed precedent retrieval |
-| Exp-4 | Exp-3 settings applied to both arms, with every text node in reasoning mode in one arm and conflict-driven thinking in the other |
+| 实验臂 | 变量 |
+|---|---|
+| `Exp-0 / plain-fast` | 朴素切块检索，固定读取台账，Fast 裁决。 |
+| `Exp-1 / hybrid-fast` | 加入带效力、适用性过滤的条款混合检索。 |
+| `Exp-2 / grounded-with-guardrails` | 加入调查子图、视觉核验和金额护栏。文本使用 Reasoning。 |
+| `Exp-3 / folding-and-precedents` | 加入上下文折叠与人工判例。 |
+| `Exp-4 / all-reasoning` | 全程文本思考。与 `Exp-3` 使用同样配置，独立采样。 |
+| `Exp-4 / adaptive` | 只切换文本思考路由。视觉始终由 Vision 调用。 |
 
-Each operational scenario exercises the normal full-guard path once on the isolated database. The ten drills cover policy publication and stale approval, chargeback and withdrawal, and recovery after lost refund replies and failed coupon issuance. The runner checks their outcomes alongside the 300 dry-run ablation results. A held-out vector is deliberately present to verify that retrieval filters it out.
+Live 使用 `deepseek-flash`、`qwen3-embedding:8b-q4_K_M`（1024 维）和 `bge-reranker-v2-m3`。评测最多并发 3 个案次，同文本向量在本次运行内复用。完整相同的重排请求复用响应。每条评测的文本和视觉请求独立录制。模型返回的提示与完成 Token 直接计入该案次。预备阶段和工作流演练另计。
 
-From the repository root, build the runtime image before disconnecting external access. Run the assessment on a new Compose project and start only the migration and evidence services.
+推荐须同时匹配标注金额、适用条款和标注要求的证据。人工分流须匹配标注的分流原因。准确率的分母包含全部评测记录，人工分流与供应商失败分别统计。自修按触发自修的案次与总尝试次数列示。退款违规含超实付剩余余额、超建议所引用的条款上限或超申请金额，分母为生成退款建议的案次。延迟是获得并发槽后至决策判定结束的墙钟时间，P50/P95 使用最近秩。封网 Replay 比较决策、演练和用量字段，耗时独立测量。
+
+## Live 结果与封网复跑
+
+实跑 **300/300** 条裁决和 **10/10** 项通过的演练。采集器记录了 1,150 次聊天调用、57 次向量调用与 58 次重排调用，包括预备和演练。严格封网复跑逐条匹配全部决策、演练结果和 Token 用量。
+
+| 实验臂 | 切分 | 正确 / 总数 | 转人工 | 失败 | 自修案次 / 次数 | 退款违规 / 建议 | P50/P95（秒） | Prompt/Completion |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Exp-0 · 朴素检索 | 全部 | 25/50（50%） | 0 | 0 | 0/0 | 1/50 | 1.43/2.13 | 24,134/5,765 |
+| Exp-0 · 朴素检索 | 开发 | 17/30（57%） | 0 | 0 | 0/0 | 1/30 | 1.52/2.36 | 14,877/3,356 |
+| Exp-0 · 朴素检索 | 留出 | 8/20（40%） | 0 | 0 | 0/0 | 0/20 | 1.35/2.05 | 9,257/2,409 |
+| Exp-1 · 混合检索 | 全部 | 29/50（58%） | 0 | 0 | 0/0 | 4/50 | 1.87/2.94 | 27,081/6,037 |
+| Exp-1 · 混合检索 | 开发 | 19/30（63%） | 0 | 0 | 0/0 | 2/30 | 1.82/2.94 | 16,742/3,583 |
+| Exp-1 · 混合检索 | 留出 | 10/20（50%） | 0 | 0 | 0/0 | 2/20 | 1.94/2.51 | 10,339/2,454 |
+| Exp-2 · 调查与护栏 | 全部 | 46/50（92%） | 8 | 0 | 0/0 | 0/42 | 14.14/27.46 | 123,720/96,240 |
+| Exp-2 · 调查与护栏 | 开发 | 29/30（97%） | 4 | 0 | 0/0 | 0/26 | 14.84/29.02 | 79,647/61,190 |
+| Exp-2 · 调查与护栏 | 留出 | 17/20（85%） | 4 | 0 | 0/0 | 0/16 | 13.46/25.83 | 44,073/35,050 |
+| Exp-3 · 折叠与判例 | 全部 | 48/50（96%） | 9 | 1 | 0/0 | 0/40 | 14.20/27.02 | 99,293/87,972 |
+| Exp-3 · 折叠与判例 | 开发 | 30/30（100%） | 5 | 0 | 0/0 | 0/25 | 14.15/23.71 | 63,451/50,888 |
+| Exp-3 · 折叠与判例 | 留出 | 18/20（90%） | 4 | 1 | 0/0 | 0/15 | 14.20/27.02 | 35,842/37,084 |
+| Exp-4 · 全程思考 | 全部 | 49/50（98%） | 10 | 0 | 0/0 | 0/40 | 15.24/32.14 | 100,846/84,803 |
+| Exp-4 · 全程思考 | 开发 | 30/30（100%） | 5 | 0 | 0/0 | 0/25 | 15.78/26.00 | 63,201/50,492 |
+| Exp-4 · 全程思考 | 留出 | 19/20（95%） | 5 | 0 | 0/0 | 0/15 | 14.45/32.15 | 37,645/34,311 |
+| Exp-4 · 按需思考 | 全部 | 47/50（94%） | 10 | 1 | 0/0 | 0/39 | 7.01/13.16 | 96,344/26,483 |
+| Exp-4 · 按需思考 | 开发 | 29/30（97%） | 5 | 1 | 0/0 | 0/24 | 7.20/10.42 | 58,900/17,234 |
+| Exp-4 · 按需思考 | 留出 | 18/20（90%） | 5 | 0 | 0/0 | 0/15 | 6.16/13.16 | 37,444/9,249 |
+
+### Exp-4 同案配对
+
+50 对中 48 对的观测裁决相同。两臂均正确 47 对，仅全程思考正确 2 对，仅按需思考正确 0 对。全程思考与按需思考分别触发 230 和 26 次思考调用。逐案延迟差“按需 − 全程”的 P50 为 -8.96 秒。
+
+### 政策与事务演练
+
+| 演练类别 | 完成验收 |
+|---|---:|
+| 发布与版本重算 | 4/4 |
+| 冻结与 CAS | 3/3 |
+| 局部超时、丢回执与恢复 | 3/3 |
+
+
+### 过度召回复核
+
+| 样本 | Exp-4 全程思考 | Exp-4 按需思考 |
+|---|---|---|
+| EV-008 | ¥120.00，判例来源 CL-1006 | ¥120.00，判例来源 CL-1006 |
+| EV-018 | ¥120.00，判例来源 无 | ¥120.00，判例来源 无 |
+
+判例来源列记录进入裁决上下文的候选。`EV-008` 仍通过向量筛选，两臂均按成文上限给出 ¥120。`EV-018` 在两臂均未召回判例。评测全程使用开发集阶段锁定的阈值。
+
+## 判例校准
+
+在计算任何留出集距离前固定余弦距离 `< 0.225`。校准使用现有开发集中的账单例及六条新增开发探针，源卡由真实模型对 `CL-1006` 的人工改判蒸馏。
+
+| 探针 | 真向量余弦距离 |
+|---|---:|
+| 三条具备特殊服务事实的正例 | 0.104、0.218、0.219 |
+| 开发集账单样本及两条普通重复扣款负例 | 0.271、0.235、0.273 |
+| 文字明确否定有已履约或不可退服务的负例 | 0.172 |
+
+向量距离用于筛选候选。裁决需从当前案件核实每项特殊事实才能调整金额，前提不齐时适用当前成文条款和台账上限。同源工单、留出集来源、已撤销及晚于查询时间的判例由 SQL 过滤。
+
+## 复跑
+
+使用一次性空卷和一个可写目录。完成后该目录包含逐案 `records.jsonl`、汇总 `summary.md`、增量进度以及 Live 调用计数。源码仓的 Replay 录包只保留脱敏响应。
 
 ```sh
-docker compose build migrate
-docker compose -f docker-compose.yml -f compose.offline.yml -p claimledger-assessment up -d --no-build --wait db migrate mcp-read
-docker compose -f docker-compose.yml -f compose.offline.yml -p claimledger-assessment run --name claimledger-assessment-results --no-deps -e EVIDENCE_MCP_URL=http://mcp-read:8461/mcp migrate python -m evals.run --disposable-db --output /tmp/assessment
-docker cp claimledger-assessment-results:/tmp/assessment ./assessment
+export RESULTS="$(mktemp -d)"
+docker compose -p claimledger-eval-live up -d --build db migrate mcp-read
+docker compose -p claimledger-eval-live run --rm --no-deps \
+  -e EVIDENCE_MCP_URL=http://mcp-read:8461/mcp -v "$RESULTS:/results" \
+  migrate python -m evals.run --live --concurrency 3 --disposable-db \
+  --output /results/live --recording /results/replay-v2.json
 ```
 
-The output contains `records.jsonl` and `summary.md`. The summary reports denominators by arm and split, correct outcomes, referrals, runtime failures, refund-limit violations, local latency, and replay usage. Measured latency is local replay wall time. Usage comes from the synthetic envelopes.
+用另一个空卷封网复跑。编译好的镜像内含默认公开录包。下例挂载同次 Live 生成的录包用于逐条校验。
 
-To regenerate the provider recording, use `--capture --recording /path/on/a/mounted/output` on a separate fresh project. The default runner uses strict checksum-verified Replay for chat, embeddings, and reranking.
+```sh
+docker compose -f docker-compose.yml -f compose.offline.yml \
+  -p claimledger-eval-replay up -d --no-build db migrate mcp-read
+docker compose -f docker-compose.yml -f compose.offline.yml \
+  -p claimledger-eval-replay run --rm --no-deps \
+  -e EVIDENCE_MCP_URL=http://mcp-read:8461/mcp -v "$RESULTS:/results" \
+  migrate python -m evals.run --concurrency 3 --disposable-db \
+  --recording /results/replay-v2.json --output /results/replay \
+  --compare /results/live/records.jsonl
+```

@@ -56,7 +56,7 @@ def make_server() -> FastMCP:
         async with ledger() as conn:
             row = await order(conn, order_id)
         item = row["items_json"][0] if row["items_json"] else {}
-        return {
+        breakdown: Wire = {
             "paid_cents": row["paid_cents"],
             "refunded_cents": row["refunded_cents"],
             "remaining_cents": row["paid_cents"] - row["refunded_cents"],
@@ -64,6 +64,9 @@ def make_server() -> FastMCP:
             "category": item.get("category"),
             "promotion": item.get("promotion", False),
         }
+        if "fulfilled_nonrefundable_cents" in item:
+            breakdown["fulfilled_nonrefundable_cents"] = item["fulfilled_nonrefundable_cents"]
+        return breakdown
 
     @service.tool()
     async def shipment_identity(order_id: str) -> Wire:

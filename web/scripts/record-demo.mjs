@@ -1,0 +1,97 @@
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium, expect } from '@playwright/test'
+
+const baseURL = process.env.CLAIMLEDGER_BASE_URL ?? 'http://127.0.0.1:8460'
+const output = process.argv[2]
+if (!output) throw new Error('Pass a directory for the Playwright screenshots.')
+await mkdir(output, { recursive: true })
+const browser = await chromium.launch({ channel: process.env.CLAIMLEDGER_BROWSER_CHANNEL })
+
+try {
+  const context = await browser.newContext({ baseURL, viewport: { width: 1500, height: 1040 }, deviceScaleFactor: 2 })
+  const page = await context.newPage()
+  page.setDefaultTimeout(120_000)
+  const assert = expect.configure({ timeout: 120_000 })
+  assert((await (await context.request.get('/api/health')).json()).provider).toBe('live')
+  await page.goto('/')
+
+  async function investigate(title, caseId) {
+    await page.getByRole('button', { name: title }).click()
+    const response = page.waitForResponse((item) =>
+      new URL(item.url()).pathname === `/api/cases/${caseId}/runs` && item.request().method() === 'POST',
+    )
+    await page.getByRole('button', { name: '运行研判' }).click()
+    const run = await response
+    assert(run.ok()).toBe(true)
+    return run.json()
+  }
+
+  async function screenshot(name, source = page) {
+    await source.evaluate(() => document.fonts.ready)
+    await source.screenshot({ path: join(output, `${name}.png`), animations: 'disabled' })
+  }
+
+  const first = await investigate(/咖啡机漏水售后争议/, 'CL-1001')
+  assert(first.visual_checks?.[0]?.status, JSON.stringify(first)).toBe('matched')
+  assert(first.proposal?.refund_cents, first.proposal?.rationale).toBe(38500)
+  await assert(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
+  await screenshot('investigation')
+
+  const mismatch = await investigate(/凭证与订单错配/, 'CL-1003')
+  assert(mismatch.reason, JSON.stringify(mismatch)).toBe('identity_mismatch')
+  const obscured = await context.request.post('/api/cases/CL-1004/runs', { timeout: 120_000 })
+  assert((await obscured.json()).reason).toBe('unreadable_evidence')
+
+  await investigate(/附账单凭证的重复计收/, 'CL-1005')
+  await assert(page.getByTestId('proposed-refund')).toHaveText('¥120.00')
+  await page.getByRole('button', { name: '批准裁定' }).click()
+  await assert(page.getByRole('list', { name: '履约回执' }).getByText('已完成')).toHaveCount(2)
+  await screenshot('fulfillment')
+
+  await investigate(/订阅费用重复计收/, 'CL-1002')
+  await assert(page.getByTestId('proposed-refund')).toHaveText('¥120.00')
+  const stale = await context.newPage()
+  await stale.goto('/')
+  await stale.getByRole('button', { name: /订阅费用重复计收/ }).click()
+  await assert(stale.getByRole('button', { name: '批准裁定' })).toBeEnabled()
+  await stale.getByRole('button', { name: '暂停接收' }).click()
+  await page.getByRole('button', { name: '注入拒付冻结' }).click()
+  await assert(page.getByText('案件已冻结', { exact: true })).toBeVisible()
+  await stale.getByRole('button', { name: '批准裁定' }).click()
+  await assert(stale.getByTestId('approval-error')).toContainText('409 冲突')
+  await screenshot('approval-conflict', stale)
+  await stale.close()
+
+  await page.getByRole('button', { name: /咖啡机漏水售后争议/ }).click()
+  const publication = page.waitForResponse((item) =>
+    new URL(item.url()).pathname === '/api/policies/publish' && item.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: '发布新规' }).click()
+  const published = await publication
+  assert(published.ok(), await published.text()).toBe(true)
+  await assert(page.getByTestId('proposed-refund')).toHaveText('¥420.00')
+  await assert(page.getByTestId('compensation')).toHaveText('补偿券 ¥30.00')
+  await assert(page.getByTestId('revision-diff')).toBeVisible()
+  await screenshot('policy-impact')
+
+  const independent = await investigate(/相似订阅账单争议/, 'CL-1007')
+  assert(independent.used_precedents, JSON.stringify(independent)).toEqual([])
+  await investigate(/归档账单的边缘争议/, 'CL-1006')
+  await assert(page.getByTestId('proposed-refund')).toHaveText('¥120.00')
+  await page.getByRole('button', { name: '调整裁定' }).click()
+  await page.getByLabel('退款金额（元）').fill('110.00')
+  await page.getByLabel('改判理由').fill('10 元为已履约项目，按已复核的重复扣费 110 元退款。')
+  await page.getByLabel('沉淀判例并加入候选样本').check()
+  await page.getByRole('button', { name: '批准人工改判' }).click()
+  await page.getByRole('button', { name: '查看判例库' }).click()
+  await assert(page.getByRole('dialog').getByText('CL-1006')).toBeVisible()
+  await page.getByRole('button', { name: '关闭' }).click()
+  const similar = await investigate(/相似订阅账单争议/, 'CL-1007')
+  assert(similar.proposal?.refund_cents, similar.proposal?.rationale).toBe(11000)
+  await assert(page.getByTestId('recalled-precedent')).toContainText('CL-1006')
+  await assert(page.getByTestId('proposed-refund')).toHaveText('¥110.00')
+  await screenshot('precedent')
+} finally {
+  await browser.close()
+}

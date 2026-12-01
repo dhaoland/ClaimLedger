@@ -8,7 +8,11 @@ x-provider: &provider
   DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
   DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
   EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
-  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
+  EMBEDDING_BASE_URL: ${CLAIMLEDGER_DOCKER_EMBEDDING_BASE_URL:-http://host.docker.internal:11434/v1}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:8b-q4_K_M}
+  RERANK_API_KEY: ${RERANK_API_KEY:-}
+  RERANK_BASE_URL: ${CLAIMLEDGER_DOCKER_RERANK_BASE_URL:-http://host.docker.internal:8100/v1}
+  RERANK_MODEL: ${RERANK_MODEL:-bge-reranker-v2-m3}
 
 services:
   db:
@@ -28,6 +32,7 @@ services:
     networks: [data, fulfillment_data]
   migrate:
     <<: *runtime
+    extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["sh", "-ec", "alembic upgrade head && python -m claimledger.storage.bootstrap"]
     depends_on:
       db:
@@ -75,6 +80,7 @@ services:
     networks: [fulfillment_data, fulfillment]
   app:
     <<: *runtime
+    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       mcp-read:
         condition: service_started

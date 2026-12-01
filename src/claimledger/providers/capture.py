@@ -1,42 +1,24 @@
-"""Capture deterministic synthetic responses at the provider boundary."""
+"""Deterministic synthetic provider responses for isolated tests."""
 
-import argparse
-import asyncio
 import json
 import math
-import os
 from collections import Counter
 from hashlib import sha256
-from pathlib import Path
-from uuid import uuid4
 
-from langgraph.checkpoint.memory import InMemorySaver
-from psycopg import AsyncConnection
-from psycopg.rows import DictRow, dict_row
-from psycopg_pool import AsyncConnectionPool
-
-from claimledger.contracts import HeldRun, Revision
 from claimledger.evidence.media import VisualReading, load_media, media_url
 from claimledger.graphs.investigation import (
     ADJUDICATE,
     PLAN,
     VISION,
     WITH_PRECEDENT,
-    InvestigationGraph,
     canonical,
 )
-from claimledger.mcp.client import McpClient
-from claimledger.providers.deepseek import MODEL, ChatProvider
-from claimledger.providers.replay import Operation, Wire, write_recording
-from claimledger.providers.search import DIMENSIONS, SearchProvider
-from claimledger.retrieval.hybrid import HybridSearch
+from claimledger.providers.deepseek import MODEL
+from claimledger.providers.replay import Operation, Wire
+from claimledger.providers.search import DIMENSIONS
 from claimledger.retrieval.policies import PolicyTokenizer
-from claimledger.settings import database_url
-from claimledger.storage.approval import ApprovalRequest, ApprovalService
-from claimledger.storage.investigation import InvestigationRepository
-from claimledger.storage.policy_impact import IMPACT_PROMPT, PolicyImpactService, PublishPolicy
-from claimledger.storage.precedents import DEMO_NOTE, DISTILL_PROMPT
-from claimledger.storage.seed import seed_database
+from claimledger.storage.policy_impact import IMPACT_PROMPT
+from claimledger.storage.precedents import DISTILL_PROMPT
 
 
 def synth_vector(text: str, tokenizer: PolicyTokenizer) -> list[float]:
@@ -209,87 +191,3 @@ class CaptureTransport:
                 "total_tokens": prompt_size + completion_size,
             },
         }
-
-
-async def capture(output: Path, milestone: int) -> None:
-    transport = CaptureTransport()
-    search = SearchProvider(transport)
-    await seed_database(search, "replay")
-    async with AsyncConnectionPool[AsyncConnection[DictRow]](
-        database_url(),
-        kwargs={"row_factory": dict_row},
-        open=False,
-    ) as pool:
-        repo = InvestigationRepository(pool)
-        graph = InvestigationGraph(
-            repo,
-            ChatProvider(transport),
-            HybridSearch(pool, search, transport.tokenizer),
-            McpClient(os.environ["EVIDENCE_MCP_URL"]),
-            InMemorySaver(),
-        )
-        cases = {
-            "CL-1001": 38500,
-            "CL-1002": 12000,
-            "CL-1003": "identity_mismatch",
-            "CL-1004": "unreadable_evidence",
-            "CL-1005": 12000,
-        }
-        if milestone >= 4:
-            cases.update({"CL-1006": 12000, "CL-1007": 12000})
-        revisions = {}
-        for case_id, expected in cases.items():
-            run_id = uuid4()
-            result = await graph.run(await repo.begin(case_id, run_id), run_id)
-            observed = (
-                result.proposal.refund_cents if isinstance(result, Revision) else result.reason
-            )
-            if observed != expected:
-                raise ValueError(f"{case_id}: expected {expected}, observed {observed}")
-            if isinstance(result, HeldRun) and not result.visual_checks:
-                raise ValueError(f"{case_id}: expected provenance for visual hold")
-            if isinstance(result, Revision):
-                revisions[case_id] = result
-        if milestone >= 4:
-            policy = PolicyImpactService(repo, search, ChatProvider(transport), "replay")
-            report = await policy.publish(PublishPolicy())
-            assert report.affected_case_ids == ("CL-1001",)
-            run_id = uuid4()
-            proposal = await graph.run(
-                await repo.begin("CL-1001", run_id, trigger="policy_change"), run_id
-            )
-            assert isinstance(proposal, Revision), proposal
-            assert (proposal.proposal.refund_cents, proposal.proposal.compensation_cents) == (
-                42000,
-                3000,
-            )
-            manual = await ApprovalService(repo).review(
-                "CL-1006",
-                ApprovalRequest(
-                    expected_revision_id=revisions["CL-1006"].revision_id,
-                    decision="override",
-                    refund_cents=11000,
-                    note=DEMO_NOTE,
-                    remember_precedent=True,
-                ),
-            )
-            assert await graph.precedents.distill(manual.revision_id)
-            for case_id in ("CL-1007", "CL-1002", "CL-1005", "CL-1001"):
-                run_id = uuid4()
-                result = await graph.run(await repo.begin(case_id, run_id), run_id)
-                assert isinstance(result, Revision), result
-                if case_id == "CL-1007":
-                    assert result.used_precedents and result.proposal.refund_cents == 11000
-    write_recording(output, "synthetic_baseline", transport.calls)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--milestone", type=int, choices=[4], default=4)
-    args = parser.parse_args()
-    asyncio.run(capture(args.output, args.milestone))
-
-
-if __name__ == "__main__":
-    main()

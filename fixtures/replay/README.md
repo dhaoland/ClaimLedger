@@ -1,9 +1,20 @@
 # Provider recordings
 
-`m1-v1.json` is a synthetic, deterministic baseline using the DeepSeek Chat Completions response envelope. Its usage values are synthetic. Regenerate it with `uv run python -m claimledger.providers.baseline` after intentional changes to the seed inputs or request format.
+`m4-v1.json` is the default workbench recording. It contains `sanitized_live` responses from DeepSeek, Ollama, and vLLM for the bundled synthetic disputes. The recording stores only request digests, checksummed response fields, and reported chat usage. The demo's manual-review branch uses the note in the repository README.
 
-The opt-in live smoke writes `local-live.json` only after all three sanitized synthetic probes pass on the configured endpoint. This file is ignored by Git.
+`m1-v1.json` is a deterministic unit-test baseline. Regenerate it with `uv run --locked python -m claimledger.providers.baseline` when its seed or wire format changes. `m2-v1.json` is a historical synthetic fixture from the original investigation build.
 
-`m2-v1.json` captures synthetic Chat Completions, embedding, and rerank responses while the investigation graph runs with real PostgreSQL and read-only MCP. The recording stores request and response checksums. Generate it with `python -m claimledger.providers.capture` against a fresh migrated database and running MCP service. The capture writes cases and traces to that database, so use a disposable volume.
+## Record the workbench
 
-`m4-v1.json` is the current workbench recording. It covers the investigation paths, the batch recall and Diff, the reviewed billing precedent, and its subsequent retrieval. To regenerate it, run `python -m claimledger.providers.capture fixtures/replay/m4-v1.json` with the database and evidence MCP URL set for a disposable Compose project.
+Configure Live endpoints in `.env`. Use a fresh Compose project and an empty writable output directory. Run the browser driver against the live app and stop it gracefully to flush the response bundle.
+
+```sh
+export CLAIMLEDGER_CAPTURE_DIR="$(mktemp -d)"
+export CLAIMLEDGER_PORT=8494
+docker compose -f docker-compose.yml -f compose.capture.yml -p claimledger-capture up -d --build --wait
+CLAIMLEDGER_BASE_URL=http://127.0.0.1:8494 \
+  node web/scripts/record-demo.mjs "$CLAIMLEDGER_CAPTURE_DIR/screenshots"
+docker compose -f docker-compose.yml -f compose.capture.yml -p claimledger-capture stop app
+```
+
+The migration writes the initial policy-vector responses. The app extends that bundle with investigation, policy impact, distillation, and recall. A subsequent capture can reuse earlier Live responses for unchanged request digests. Verify the resulting `m4-v1.json` against the sealed demo before publishing. The assessment recording is separate and lives under `evals/`.

@@ -6,7 +6,7 @@
     "ORDER-1004": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0031","category":"coffee","gift_opened":true},
     "ORDER-1005": {"category":"duplicate_charge","bill_number":"SUB-1105"},
     "ORDER-1006": {"category":"duplicate_charge","bill_number":"SUB-1106"},
-    "ORDER-1007": {"category":"duplicate_charge","bill_number":"SUB-1107"}
+    "ORDER-1007": {"category":"duplicate_charge","bill_number":"SUB-1107","fulfilled_nonrefundable_cents":1000}
   },
   "media": {
     "CL-1001":["a450f019"],

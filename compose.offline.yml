@@ -1,15 +1,23 @@
 services:
   migrate:
+    extra_hosts: !reset []
     environment:
       CLAIMLEDGER_PROVIDER: replay
       DEEPSEEK_API_KEY: ""
       EMBEDDING_API_KEY: ""
+      EMBEDDING_MODEL: qwen3-embedding:8b-q4_K_M
+      RERANK_API_KEY: ""
+      RERANK_MODEL: bge-reranker-v2-m3
   app:
+    extra_hosts: !reset []
     ports: !reset []
     environment:
       CLAIMLEDGER_PROVIDER: replay
       DEEPSEEK_API_KEY: ""
       EMBEDDING_API_KEY: ""
+      EMBEDDING_MODEL: qwen3-embedding:8b-q4_K_M
+      RERANK_API_KEY: ""
+      RERANK_MODEL: bge-reranker-v2-m3
 
 networks:
   edge:

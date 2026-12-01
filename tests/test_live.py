@@ -9,8 +9,8 @@ import pytest
 from openai import AsyncOpenAI
 
 from claimledger.providers.deepseek import ChatResponse, DeepSeekTransport, Mode, chat_request
-from claimledger.providers.replay import Operation, Wire, write_recording
-from claimledger.settings import FIXTURES
+from claimledger.providers.runtime import provider
+from claimledger.providers.search import DIMENSIONS, SearchProvider
 
 
 def solid_blue_png() -> str:
@@ -51,7 +51,6 @@ def test_deepseek_live_modes() -> None:
                 "323",
             ),
         )
-        calls: list[tuple[Operation, Wire, Wire]] = []
         async with AsyncOpenAI(
             api_key=key,
             base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
@@ -76,8 +75,23 @@ def test_deepseek_live_modes() -> None:
                 assert result.usage.prompt_tokens > 0
                 assert result.usage.completion_tokens > 0
                 assert result.usage.total_tokens >= result.usage.prompt_tokens
-                known = json.dumps({"value": expected}, separators=(",", ":"))
-                calls.append(("chat", request, response.sanitized_wire(known)))
-        write_recording(FIXTURES / "replay" / "local-live.json", "sanitized_live_smoke", calls)
+
+    asyncio.run(smoke())
+
+
+@pytest.mark.live_smoke
+def test_local_embedding_and_rerank_live() -> None:
+    if not os.getenv("DEEPSEEK_API_KEY", "").strip():
+        pytest.skip("Configure DEEPSEEK_API_KEY and both local model endpoints.")
+
+    async def smoke() -> None:
+        async with provider(setting="auto") as (mode, transport):
+            assert mode == "live"
+            search = SearchProvider(transport)
+            texts = ["定期为室内植物浇水", "订单账单出现重复扣费"]
+            vectors = await search.embed(texts)
+            assert [len(vector) for vector in vectors] == [DIMENSIONS, DIMENSIONS]
+            assert vectors[0] != vectors[1]
+            assert await search.rerank("订单重复扣费", texts) == [1, 0]
 
     asyncio.run(smoke())

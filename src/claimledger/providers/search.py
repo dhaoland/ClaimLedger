@@ -1,22 +1,27 @@
 import math
+import os
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from claimledger.providers.replay import Operation, ProviderError, Transport, Wire
+from claimledger.settings import EMBEDDING_MODEL, RERANK_MODEL
 
-EMBED_MODEL = "BAAI/bge-m3"
-RERANK_MODEL = "BAAI/bge-reranker-v2-m3"
 DIMENSIONS = 1024
 
 
 class RoutedTransport:
     def __init__(
-        self, chat: Transport, retrieval: httpx.AsyncClient, chat_limit: int | None = None
+        self,
+        chat: Transport,
+        embedding: httpx.AsyncClient,
+        rerank: httpx.AsyncClient,
+        request_limit: int | None = None,
     ) -> None:
         self.chat = chat
-        self.retrieval = retrieval
-        self.remaining = chat_limit
+        self.embedding = embedding
+        self.rerank = rerank
+        self.remaining = request_limit
 
     async def exchange(self, operation: Operation, request: Wire) -> Wire:
         if self.remaining is not None:
@@ -26,9 +31,10 @@ class RoutedTransport:
         if operation == "chat":
             return await self.chat.exchange(operation, request)
         try:
-            response = await self.retrieval.post(
-                "embeddings" if operation == "embed" else "rerank", json=request
+            client, route = (
+                (self.embedding, "embeddings") if operation == "embed" else (self.rerank, "rerank")
             )
+            response = await client.post(route, json=request)
             response.raise_for_status()
             body = response.json()
         except (httpx.HTTPError, ValueError) as error:
@@ -61,9 +67,15 @@ class Scores(BaseModel):
 class SearchProvider:
     def __init__(self, transport: Transport) -> None:
         self.transport = transport
+        self.embedding_model = os.getenv("EMBEDDING_MODEL") or EMBEDDING_MODEL
+        self.rerank_model = os.getenv("RERANK_MODEL") or RERANK_MODEL
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        body = await self.transport.exchange("embed", {"model": EMBED_MODEL, "input": texts})
+        if not texts:
+            return []
+        body = await self.transport.exchange(
+            "embed", {"model": self.embedding_model, "input": texts, "dimensions": DIMENSIONS}
+        )
         try:
             items = sorted(Embeddings.model_validate(body).data, key=lambda item: item.index)
         except ValidationError:
@@ -76,9 +88,11 @@ class SearchProvider:
         return [item.embedding for item in items]
 
     async def rerank(self, query: str, texts: list[str]) -> list[int]:
+        if not texts:
+            return []
         body = await self.transport.exchange(
             "rerank",
-            {"model": RERANK_MODEL, "query": query, "documents": texts, "top_n": len(texts)},
+            {"model": self.rerank_model, "query": query, "documents": texts, "top_n": len(texts)},
         )
         try:
             scores = Scores.model_validate(body).results

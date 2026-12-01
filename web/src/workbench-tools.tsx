@@ -5,6 +5,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api, casePath, post, type Dossier, type Precedent, type Publication, type Revision } from './api'
+import { IntakeEditor } from './intake'
 import { money } from './lib/format'
 import { Badge } from './ui'
 
@@ -16,7 +17,7 @@ const fieldNames: Record<string, string> = {
 export function RevisionDiff({ revision }: { revision: Revision }) {
   if (!revision.diff_from_prev.length) return null
   const value = (field: string, item: number | string) =>
-    typeof item === 'number' && field.endsWith('_cents') ? money(item) : item
+    field === 'policy_cap_cents' && item === Number.MAX_SAFE_INTEGER ? '按实付可退余额' : typeof item === 'number' && field.endsWith('_cents') ? money(item) : item
   return <section className="card revision-diff" aria-label="版本差异">
     <div className="card-head">
       <h3><GitCompareArrows size={14} aria-hidden="true" />版本差异</h3>
@@ -37,13 +38,15 @@ export function RevisionDiff({ revision }: { revision: Revision }) {
   </section>
 }
 
-export function WorkbenchTools({ active }: { active: string | undefined }) {
+export function WorkbenchTools({ active, select }: { active: string | undefined; select: (id: string) => void }) {
   const cache = useQueryClient()
   const [show, setShow] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'accent' | 'danger'; content: React.ReactNode; testId?: string } | null>(null)
+  const [editor, setEditor] = useState<"policy" | "order" | null>(null)
   const publish = useMutation({
-    mutationFn: () => post<Publication>('/policies/publish', {}),
+    mutationFn: (data: object) => post<Publication>('/policies/publish', data),
     onSuccess: (data) => {
+      setEditor(null)
       void cache.invalidateQueries({ queryKey: ['cases'] })
       void cache.invalidateQueries({ queryKey: ['dossier'] })
       setNotice({
@@ -64,8 +67,8 @@ export function WorkbenchTools({ active }: { active: string | undefined }) {
   })
   return <>
     <section className="workbench-tools" aria-label="演练操作">
-      <span className="tools-label">演练</span>
-      <Button variant="ghost" size="sm" disabled={publish.isPending} onClick={() => publish.mutate()}>
+      <Button variant="ghost" size="sm" onClick={() => setEditor("order")}>导入/新建工单</Button>
+      <Button variant="ghost" size="sm" disabled={publish.isPending} onClick={() => setEditor("policy")}>
         {publish.isPending ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <FilePlus2 size={14} aria-hidden="true" />}
         <span className="tool-text">发布新规</span>
       </Button>
@@ -83,6 +86,7 @@ export function WorkbenchTools({ active }: { active: string | undefined }) {
       <p data-testid={notice.testId}>{notice.content}</p>
       <button type="button" className="icon-button" aria-label="收起提示" onClick={() => setNotice(null)}><X size={14} aria-hidden="true" /></button>
     </div>}
+    {editor && <IntakeEditor mode={editor} close={() => setEditor(null)} select={select} publish={async data => { await publish.mutateAsync(data) }} />}
     {show && <PrecedentDialog close={() => setShow(false)} />}
   </>
 }

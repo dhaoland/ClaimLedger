@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './workbench-test'
 import type { Revision } from '../src/api'
 
 test('no-key dossier, live events, and catch-up', async ({ page, request, baseURL }) => {
@@ -25,7 +25,7 @@ test('no-key dossier, live events, and catch-up', async ({ page, request, baseUR
   await page.getByRole('button', { name: '运行研判' }).click()
   await expect(saved).toHaveCount(prior + 1)
   await expect(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
-  await expect(page.locator('mark')).toHaveText('已拆封赠品扣除 35 元，本案现金退款上限为 385 元。')
+  await expect(page.locator('mark')).toHaveText('从实付可退余额中扣除出库明细记载的已拆封赠品价值，最低为零。')
   await expect(page.getByText('· Unicode 码点')).toBeVisible()
   await expect(page.getByRole('button', { name: '运行研判' })).toBeEnabled()
   const lastSeq = Number(await trace.last().getAttribute('data-seq'))

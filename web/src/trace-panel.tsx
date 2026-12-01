@@ -75,8 +75,8 @@ function TraceRow({ event, group }: { event: TraceEvent; group: Group }) {
   const latency = event.detail.latency_ms ?? undefined
   const offset = group.span > 0 ? ((end - (latency ?? 0) - group.start) / group.span) * 100 : 0
   const width = group.span > 0 && latency ? (latency / group.span) * 100 : 0
-  const raw = event.detail.raw_tokens
-  const compacted = event.detail.compacted_tokens
+  const raw = (event.detail.raw_context_bytes ?? event.detail.raw_tokens)
+  const compacted = (event.detail.compacted_context_bytes ?? event.detail.compacted_tokens)
   const remark = note(event)
   const barTone = thinking ?? (event.node_name === 'tool.completed' || event.node_name === 'search.completed' ? 'tool' : undefined)
 
@@ -93,11 +93,11 @@ function TraceRow({ event, group }: { event: TraceEvent; group: Group }) {
         {event.detail.mode && event.node_name !== 'run.started' && <span className="tchip" data-mode={event.detail.mode}>{event.detail.mode === 'replay' ? 'Replay' : 'Live'}</span>}
         {thinking && <span className="tchip" data-mode={thinking}>{ModeIcon && <ModeIcon size={10} aria-hidden="true" />}{modeLabel[thinking] ?? thinking}</span>}
         {event.detail.tool_name && <span className="tchip">{event.detail.tool_name}</span>}
-        {event.detail.usage && <span className="tchip">{integer(event.detail.usage.total_tokens)} tok</span>}
+        {event.detail.usage && <span className="tchip">{integer(event.detail.usage.total_tokens)} API tok</span>}
       </div>}
       {remark && <p className="trace-note" data-tone={remark.tone}>{remark.text}</p>}
-      {typeof raw === 'number' && typeof compacted === 'number' && raw > 0 && <div className="compaction" title="上下文折叠：保留 / 原始 Token">
-        <span>{integer(raw)} → {integer(compacted)}</span>
+      {typeof raw === 'number' && typeof compacted === 'number' && raw > 0 && <div className="compaction" title="上下文折叠：保留 / 原始 UTF-8 字节（视图估算）">
+        <span>{integer(raw)} → {integer(compacted)} B</span>
         <span className="compaction-bar"><span style={{ width: `${(compacted / raw) * 100}%` }} /></span>
         <b>{raw === compacted ? '未折叠' : `−${Math.round((1 - compacted / raw) * 100)}%`}</b>
       </div>}
@@ -114,9 +114,9 @@ export function TracePanel({ trace }: { trace: ReturnType<typeof useTrace> }) {
   const groups = groupRuns(trace.events)
   const models = trace.events.filter((event) => event.node_name === 'provider.completed')
   const tokens = trace.events.reduce((sum, event) => sum + (event.detail.usage?.total_tokens ?? 0), 0)
-  const contexts = trace.events.filter((event) => typeof event.detail.raw_tokens === 'number' && typeof event.detail.compacted_tokens === 'number')
-  const raw = contexts.reduce((sum, event) => sum + (event.detail.raw_tokens ?? 0), 0)
-  const kept = contexts.reduce((sum, event) => sum + (event.detail.compacted_tokens ?? 0), 0)
+  const contexts = trace.events.filter((event) => typeof (event.detail.raw_context_bytes ?? event.detail.raw_tokens) === 'number' && typeof (event.detail.compacted_context_bytes ?? event.detail.compacted_tokens) === 'number')
+  const raw = contexts.reduce((sum, event) => sum + ((event.detail.raw_context_bytes ?? event.detail.raw_tokens) ?? 0), 0)
+  const kept = contexts.reduce((sum, event) => sum + ((event.detail.compacted_context_bytes ?? event.detail.compacted_tokens) ?? 0), 0)
   const routing = models.reduce<Record<string, number>>((acc, event) => {
     const key = event.detail.thinking_mode ?? 'fast'
     acc[key] = (acc[key] ?? 0) + 1
@@ -136,8 +136,8 @@ export function TracePanel({ trace }: { trace: ReturnType<typeof useTrace> }) {
       <dl className="trace-stats">
         <div><dt>事件</dt><dd>{trace.events.length}</dd></div>
         <div><dt>模型调用</dt><dd>{models.length}</dd></div>
-        <div><dt>Tokens</dt><dd>{integer(tokens)}</dd></div>
-        <div><dt>上下文保留</dt><dd>{raw > 0 ? `${Math.round((kept / raw) * 100)}%` : '—'}</dd></div>
+        <div><dt>API 实耗 Token（含回放记录）</dt><dd>{integer(tokens)}</dd></div>
+        <div><dt>视图保留 · UTF-8 字节</dt><dd>{raw > 0 ? `${Math.round((kept / raw) * 100)}%` : '—'}</dd></div>
       </dl>
       {models.length > 0 && <div className="trace-routing" aria-label="思考模式路由">
         {Object.entries(routing).map(([mode, count]) => {

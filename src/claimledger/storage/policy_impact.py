@@ -1,8 +1,9 @@
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from claimledger.contracts import Contract, RunRejected, TraceDetail
 from claimledger.providers.deepseek import ChatProvider, chat_request
@@ -26,6 +27,8 @@ class PublishPolicy(Contract):
     doc_id: str = Field(default="recall-2026-b4", pattern=r"^[A-Za-z0-9-]{1,60}$")
     markdown: str | None = Field(default=None, max_length=18_000)
 
+    expected_preview: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
     def clause(self) -> Clause:
         if self.markdown is None and self.doc_id != "recall-2026-b4":
             raise RunRejected("missing_policy_markdown")
@@ -43,12 +46,20 @@ class SemanticImpact(Contract):
     rationale: str = Field(min_length=1, max_length=1000)
 
 
+class ImpactRow(Contract):
+    case_id: str
+    affected: bool
+    reason: str
+
+
 class Publication(Contract):
     policy_epoch: int
     clause_id: str
     impact: SemanticImpact
     affected_case_ids: tuple[str, ...]
     skipped_cases: int
+    cases: tuple[ImpactRow, ...] = ()
+    preview_key: str | None = None
 
 
 class PolicyImpactService:
@@ -65,14 +76,15 @@ class PolicyImpactService:
         self.mode: ProviderMode = mode
         self.tokenizer = PolicyTokenizer(["RECALL-2026B4", "2026-11-B4"])
 
-    async def publish(self, command: PublishPolicy) -> Publication:
+    async def publish(self, command: PublishPolicy, *, preview: bool = False) -> Publication:
         clause = command.clause()
         async with self.repo.pool.connection() as conn:
             existing = await (
                 await conn.execute(
                     """
                     SELECT doc_id, norm_content, parent_context, scope_json, refund_cap_cents,
-                        specificity_tier, publication_json FROM policy_clauses WHERE clause_id = %s
+                        specificity_tier, effective_from, effective_to, publication_json FROM
+                            policy_clauses WHERE clause_id = %s
                     """,
                     (clause.clause_id,),
                 )
@@ -85,6 +97,8 @@ class PolicyImpactService:
                     or existing["scope_json"] != clause.stored_scope
                     or existing["refund_cap_cents"] != clause.refund_cap_cents
                     or existing["specificity_tier"] != clause.specificity_tier
+                    or existing["effective_from"] != clause.effective_from
+                    or existing["effective_to"] != clause.effective_to
                     or existing["publication_json"] is None
                 ):
                     raise RunRejected("clause_identifier_reused")
@@ -99,11 +113,19 @@ class PolicyImpactService:
                     SELECT clause_id, norm_content AS text, parent_context
                     FROM policy_clauses
                     WHERE policy_epoch <= %s AND status = 'active' AND scope_json->>'domain' = %s
+                        AND (scope_json->>'channel' IS NULL OR scope_json->>'channel' = %s)
+                        AND (scope_json->>'scenario' IS NULL OR scope_json->>'scenario' = %s)
                         AND effective_from <= statement_timestamp()
                         AND (effective_to IS NULL OR effective_to > statement_timestamp())
                     ORDER BY embedding <=> %s::vector NULLS LAST, clause_id LIMIT 8
                     """,
-                    (current, clause.scope.domain, vector_text(vector)),
+                    (
+                        current,
+                        clause.scope.domain,
+                        clause.scope.channel,
+                        clause.scope.scenario,
+                        vector_text(vector),
+                    ),
                 )
             ).fetchall()
         content = json.dumps(
@@ -112,8 +134,16 @@ class PolicyImpactService:
             sort_keys=True,
             separators=(",", ":"),
         )
-        answer = await self.chat.complete(chat_request(IMPACT_PROMPT, content, "reasoning"))
-        impact = SemanticImpact.model_validate_json(answer.content)
+        try:
+            answer = await self.chat.complete(chat_request(IMPACT_PROMPT, content, "reasoning"))
+            impact = SemanticImpact.model_validate_json(answer.content)
+        except ValidationError:
+            # One bounded schema repair. The final references still pass the candidate check.
+            schema = ' Output exactly {"overrides":["clause-id"],"rationale":"one short sentence"}.'
+            answer = await self.chat.complete(
+                chat_request(IMPACT_PROMPT + schema, content, "reasoning")
+            )
+            impact = SemanticImpact.model_validate_json(answer.content)
         if len(set(impact.overrides)) != len(impact.overrides) or (
             set(impact.overrides) - {row["clause_id"] for row in candidates}
         ):
@@ -126,44 +156,97 @@ class PolicyImpactService:
             pending = await (
                 await conn.execute(
                     """
-                    SELECT c.case_id, c.domain_type, c.status, o.items_json, r.applied_clauses
+                    SELECT least(statement_timestamp(),
+                            (o.items_json->0->>'policy_event_at')::timestamptz) AS at,
+                        c.case_id, c.domain_type, c.status,
+                        o.items_json, r.applied_clauses
                     FROM dispute_cases c JOIN orders o USING (order_id)
                     LEFT JOIN case_revisions r ON r.revision_id = c.latest_revision_id
-                    WHERE c.status IN ('review', 'stale', 'investigating')
+                    WHERE c.status IN ('open', 'held', 'review', 'stale', 'investigating')
                         AND NOT c.external_freeze_flag ORDER BY c.case_id FOR UPDATE OF c
                     """
                 )
             ).fetchall()
+            rows = []
             affected = []
             unaffected_review = []
             for case in pending:
+                if case["status"] in {"open", "held"}:
+                    rows.append(
+                        ImpactRow(
+                            case_id=case["case_id"],
+                            affected=False,
+                            reason="尚无裁定，首次研判时检索"
+                            if case["status"] == "open"
+                            else "待人工补件后研判",
+                        )
+                    )
+                    continue
                 facts = case["items_json"][0] if case["items_json"] else {}
                 dependencies = set(case["applied_clauses"] or [])
                 in_scope = clause.scope.matches(case["domain_type"], facts)
-                if in_scope and (
-                    dependencies.intersection(impact.overrides)
-                    or clause.scope.batch_code is not None
-                    or clause.scope.category is not None
-                    or not impact.overrides
-                    or case["status"] == "investigating"
+                active = clause.effective_from <= case["at"] and (
+                    clause.effective_to is None or case["at"] < clause.effective_to
+                )
+                if (
+                    active
+                    and in_scope
+                    and (
+                        dependencies.intersection(impact.overrides)
+                        or clause.scope.batch_code is not None
+                        or clause.scope.category is not None
+                        or clause.scope.scenario is not None
+                        or not impact.overrides
+                        or case["status"] == "investigating"
+                    )
                 ):
                     affected.append(case["case_id"])
                 elif case["status"] in {"review", "investigating"}:
                     unaffected_review.append(case["case_id"])
+                selected = case["case_id"] in affected
+                rows.append(
+                    ImpactRow(
+                        case_id=case["case_id"],
+                        affected=selected,
+                        reason="适用新条款"
+                        if selected
+                        else "不在生效时间窗"
+                        if not active
+                        else "适用范围或条款依赖不同",
+                    )
+                )
+            preview_key = sha256(
+                json.dumps(
+                    [
+                        current,
+                        clause.model_dump(mode="json"),
+                        affected,
+                        [(r.case_id, r.reason) for r in rows],
+                    ],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+            if command.expected_preview and command.expected_preview != preview_key:
+                raise RunRejected("preview_changed")
             report = Publication(
+                preview_key=preview_key,
+                cases=tuple(rows),
                 policy_epoch=current + 1,
                 clause_id=clause.clause_id,
                 impact=impact,
                 affected_case_ids=tuple(affected),
                 skipped_cases=len(pending) - len(affected),
             )
+            if preview:
+                return report
             await conn.execute(
                 """
                 INSERT INTO policy_clauses (
-                    clause_id, doc_id, policy_epoch, status, specificity_tier, effective_from,
+                    clause_id, doc_id, policy_epoch, status, specificity_tier,
+                        effective_from, effective_to,
                     parent_context, norm_content, refund_cap_cents, scope_json, tokens_json,
                     embedding, embedding_origin, publication_json, seed_version
-                ) VALUES (%s, %s, %s, 'active', %s, statement_timestamp(), %s, %s, %s, %s, %s,
+                ) VALUES (%s, %s, %s, 'active', %s, %s, %s, %s, %s, %s, %s, %s,
                     %s::vector, %s, %s, 4)
                 """,
                 (
@@ -171,6 +254,8 @@ class PolicyImpactService:
                     clause.doc_id,
                     report.policy_epoch,
                     clause.specificity_tier,
+                    clause.effective_from,
+                    clause.effective_to,
                     clause.parent_context,
                     clause.norm_content,
                     clause.refund_cap_cents,

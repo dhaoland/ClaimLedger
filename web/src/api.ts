@@ -6,6 +6,8 @@ export interface CaseSummary {
   customer_claim: string
   requested_cents: number
   status: 'open' | 'investigating' | 'held' | 'review' | 'stale' | 'approved' | 'rejected' | 'executing' | 'executed'
+  fulfillment_state: "unexecuted" | "in_progress" | "fulfilled"
+  dispute_state: "investigation" | "needs_evidence" | "review" | "fulfillment" | "chargeback" | "closed"
   hold_reason: string | null
 }
 
@@ -16,6 +18,7 @@ export interface Limits {
 }
 
 export interface Evidence {
+  origin?: string
   evidence_id: string
   source_type: 'POLICY' | 'TOOL' | 'MEDIA'
   norm_text_utf8_lf: string
@@ -62,6 +65,7 @@ export interface Publication {
   clause_id: string
   impact: { overrides: string[]; rationale: string }
   affected_case_ids: string[]
+  cases: {case_id: string; affected: boolean; reason: string}[]
   skipped_cases: number
 }
 
@@ -81,7 +85,7 @@ export interface Dossier {
   visual_checks: VisualCheck[]
   active_run_id: string | null
   external_freeze_flag: boolean
-  actions: { action_key: string; tool_name: string; status: string; attempts: number }[]
+  actions: { action_key: string; tool_name: string; status: string; attempts: number; receipt_json?: {receipt_id?: string; amount_cents?: number} | null }[]
 }
 
 export interface TraceEvent {
@@ -94,6 +98,8 @@ export interface TraceEvent {
     usage?: { total_tokens: number }
     thinking_mode?: string
     tool_name?: string
+    raw_context_bytes?: number
+    compacted_context_bytes?: number
     raw_tokens?: number
     compacted_tokens?: number
     latency_ms?: number
@@ -123,3 +129,7 @@ export const casePath = (id: string) => `/cases/${encodeURIComponent(id)}`
 export const post = <T>(path: string, body: object) => api<T>(path, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
+
+export function disputeAxis(item: CaseSummary) {
+  return {investigation:'待研判',needs_evidence:'待人工补件',review:'待审批',fulfillment:'待履约完成',chargeback:'事后拒付跟进',closed:'已结案'}[item.dispute_state]
+}

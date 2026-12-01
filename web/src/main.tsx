@@ -27,7 +27,7 @@ function Queue({ cases, active, select }: {
     {cases.data && data.length > 0 && <dl className="queue-summary">
       <div><dt>待研判</dt><dd>{count(['open', 'stale'])}</dd></div>
       <div><dt>待人工</dt><dd>{count(['review', 'held'])}</dd></div>
-      <div><dt>已结案</dt><dd>{count(['approved', 'rejected', 'executing', 'executed'])}</dd></div>
+      <div><dt>已结案</dt><dd>{data.filter(item => item.dispute_state === 'closed').length}</dd></div>
     </dl>}
     {cases.isPending && <div className="queue-list">{[0, 1, 2, 3].map((index) => <div key={index} className="skeleton" style={{ height: 76 }} />)}</div>}
     {cases.isError && <p role="alert" className="callout">案件加载失败 · {cases.error.message}</p>}
@@ -35,7 +35,7 @@ function Queue({ cases, active, select }: {
     <div className="queue-list">
       {data.map((item) => <button type="button" key={item.case_id} className="case-card"
         aria-pressed={item.case_id === active} onClick={() => select(item.case_id)}>
-        <span className="case-card-top"><code>{item.case_id}</code><StatusBadge status={item.status} /></span>
+        <span className="case-card-top"><code>{item.case_id}</code>{item.hold_reason === 'chargeback' ? <span className="badge">拒付跟进</span> : <StatusBadge status={item.status} />}</span>
         <strong>{item.title}</strong>
         <span className="case-card-bottom"><Domain domain={item.domain_type} /><span className="amount">{money(item.requested_cents)}</span></span>
       </button>)}
@@ -59,7 +59,7 @@ function App() {
         <span className="brand-sub">争议研判工作台</span>
       </div>
       <div className="masthead-actions">
-        <WorkbenchTools active={active} />
+        <WorkbenchTools active={active} select={setSelection} />
         <span className="masthead-divider" aria-hidden="true" />
         {provider && <span className="mode-pill" data-mode={provider}>
           <span className="dot" aria-hidden="true" />

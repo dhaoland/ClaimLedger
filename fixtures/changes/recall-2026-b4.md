@@ -5,5 +5,5 @@
 本通报覆盖旧版赠品扣减规则的适用批次。
 
 ### RECALL-2026B4 批次召回规则
-<!-- {"scope":{"domain":"goods","batch_code":"2026-11-B4","category":"coffee"},"specificity_tier":5,"refund_cap_cents":42000,"compensation_cents":3000} -->
-免退回机器，免扣随单赠品，现金退款上限为 420 元并发放 30 元补偿券。
+<!-- {"scope":{"domain":"goods","channel":"shopify","batch_code":"2026-11-B4","category":"coffee"},"effective_from":"2025-01-01T00:00:00Z","effective_to":null,"specificity_tier":5,"compensation_cents":3000} -->
+免退回机器，免扣随单赠品，退还实付可退余额并发放 30 元补偿券。

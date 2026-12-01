@@ -603,3 +603,14 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0.0
   .kpis > div + div { border-left: 0; border-top: 1px solid var(--border); }
   .workbench-tools .tool-text { display: none; }
 }
+
+.intake-dialog .dialog-body { display:grid; gap:.8rem }
+.intake-dialog label { display:grid; gap:.35rem; font-weight:600 }
+.intake-dialog :is(textarea, input, select) { width:100%; padding:.5rem; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:.35rem }
+.intake-dialog textarea { font-family:monospace; resize:vertical }
+.supplement summary { padding:.7rem 1rem; cursor:pointer; font-weight:600 }
+
+.receipt-ref {display:block; overflow-wrap:anywhere; font-size:.67rem}
+
+.rule-fields { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; padding:.65rem; border:1px solid var(--border) }
+.intake-dialog {max-height:90vh;overflow:auto}

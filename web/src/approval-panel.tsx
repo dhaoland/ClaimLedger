@@ -6,6 +6,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api, ApiError, casePath, type Dossier } from './api'
 
+import { money } from './lib/format'
+
 type Decision = 'approve' | 'override' | 'reject'
 
 const actions: Record<string, string> = {
@@ -158,7 +160,7 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
         <ul className="action-list" aria-label="履约回执">
           {dossier.actions.map((action) => <li key={action.action_key} data-status={action.status}>
             <ActionIcon status={action.status} />
-            <span>{actions[action.tool_name] ?? action.tool_name}</span>
+            <span>{actions[action.tool_name] ?? action.tool_name}{action.receipt_json?.receipt_id && <small className="receipt-ref"><code>{action.receipt_json.receipt_id}</code>{typeof action.receipt_json.amount_cents === "number" && <> · {money(action.receipt_json.amount_cents)}</>}</small>}</span>
             <strong>{statuses[action.status] ?? action.status}</strong>
           </li>)}
         </ul>

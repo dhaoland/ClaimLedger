@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './workbench-test'
 
 test('review-flow covers recall diff, frozen stale approval and precedent recall', async ({ page, context }) => {
   await page.goto('/')
@@ -8,6 +8,8 @@ test('review-flow covers recall diff, frozen stale approval and precedent recall
   await page.getByRole('button', { name: '调整裁定' }).click()
   await page.getByLabel('改判理由').fill('待核验签收信息。')
   await page.getByRole('button', { name: '发布新规' }).click()
+  await page.getByRole('button', {name:'预览影响'}).click()
+  await page.getByRole('button', {name:'确认发布'}).click()
   await expect(page.getByTestId('proposed-refund')).toHaveText('¥420.00')
   await expect(page.getByTestId('compensation')).toHaveText('补偿券 ¥30.00')
   const diff = page.getByTestId('revision-diff')
@@ -24,7 +26,16 @@ test('review-flow covers recall diff, frozen stale approval and precedent recall
   await stale.getByRole('button', { name: /订阅费用重复计收/ }).click()
   await expect(stale.getByRole('button', { name: '批准裁定' })).toBeEnabled()
   await stale.getByRole('button', { name: '暂停接收' }).click()
+  await page.getByRole('button', {name:'批准裁定'}).click()
+  const receipt = page.getByRole('list', {name:'履约回执'})
+  await expect(receipt.getByText('已完成')).toHaveCount(2)
+  const closed = page.locator('.queue-summary div').filter({hasText:'已结案'}).locator('dd')
+  const before = Number(await closed.innerText())
   await page.getByRole('button', { name: '注入拒付冻结' }).click()
+  await expect(page.getByText('争议 · 事后拒付跟进')).toBeVisible()
+  await expect(page.getByText('履约 · 已退款/发券')).toBeVisible()
+  await expect(receipt.getByText('已完成')).toHaveCount(2)
+  await expect(closed).toHaveText(String(before - 1))
   await expect(page.getByText('案件已冻结', { exact: true })).toBeVisible()
   await stale.getByRole('button', { name: '批准裁定' }).click()
   await expect(stale.getByTestId('approval-error')).toContainText('409 冲突')

@@ -8,8 +8,8 @@ from psycopg_pool import AsyncConnectionPool
 from claimledger.contracts import (
     ActionSummary,
     CaseDossier,
-    CaseSummary,
     EventName,
+    QueueCase,
     Revision,
     TraceDetail,
     TraceEvent,
@@ -21,6 +21,24 @@ CASE_COLUMNS = """
     c.case_id, c.order_id, c.domain_type, c.title, c.customer_claim, c.requested_cents,
     c.status, c.hold_reason
 """
+QUEUE_COLUMNS = (
+    CASE_COLUMNS
+    + """,
+    CASE WHEN EXISTS (SELECT 1 FROM action_executions a WHERE a.case_id=c.case_id
+                 AND a.tool_name IN ('refund','issue_compensation') AND a.status='succeeded')
+            THEN 'fulfilled'
+         WHEN c.status IN ('approved','executing') OR EXISTS (
+             SELECT 1 FROM action_executions a WHERE a.case_id=c.case_id
+                 AND a.status IN ('queued','retry')) THEN 'in_progress'
+         ELSE 'unexecuted' END AS fulfillment_state,
+    CASE WHEN c.external_freeze_flag AND c.hold_reason='chargeback' THEN 'chargeback'
+         WHEN c.status IN ('executed','rejected') THEN 'closed'
+         WHEN c.status='held' THEN 'needs_evidence'
+         WHEN c.status='review' THEN 'review'
+         WHEN c.status IN ('approved','executing') THEN 'fulfillment'
+         ELSE 'investigation' END AS dispute_state
+"""
+)
 EVIDENCE_COLUMNS = "evidence_id, case_id, source_type, norm_text_utf8_lf, content_hash"
 REVISION_COLUMNS = """
     revision_id, case_id, run_id, rev_number, policy_epoch, trigger_type, evidence_ids,
@@ -38,12 +56,14 @@ class Repository:
     def __init__(self, pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> None:
         self.pool = pool
 
-    async def list_cases(self) -> list[CaseSummary]:
+    async def list_cases(self) -> list[QueueCase]:
         async with self.pool.connection() as conn:
             rows = await (
-                await conn.execute(f"SELECT {CASE_COLUMNS} FROM dispute_cases c ORDER BY c.case_id")
+                await conn.execute(
+                    f"SELECT {QUEUE_COLUMNS} FROM dispute_cases c ORDER BY c.case_id"
+                )
             ).fetchall()
-        return [CaseSummary.model_validate(row) for row in rows]
+        return [QueueCase.model_validate(row) for row in rows]
 
     async def dossier(self, case_id: str) -> CaseDossier:
         async with self.pool.connection() as conn:
@@ -51,7 +71,8 @@ class Repository:
             row = await (
                 await conn.execute(
                     f"""
-                    SELECT {CASE_COLUMNS}, c.latest_revision_id, c.active_run_id, c.media_refs,
+                    SELECT {QUEUE_COLUMNS}, c.latest_revision_id, c.active_run_id,
+                        c.media_refs, c.supplement_id,
                         o.paid_cents, o.refunded_cents, c.external_freeze_flag
                     FROM dispute_cases c JOIN orders o USING (order_id)
                     WHERE c.case_id = %s
@@ -64,6 +85,19 @@ class Repository:
             latest = row.pop("latest_revision_id")
             active = row.pop("active_run_id")
             media = row.pop("media_refs")
+            supplement = row.pop("supplement_id")
+            if (
+                supplement
+                and supplement not in media
+                and await (
+                    await conn.execute(
+                        "SELECT 1 FROM evidence_items WHERE evidence_id=%s AND "
+                        "meta_json->>'origin'='attachment'",
+                        (supplement,),
+                    )
+                ).fetchone()
+            ):
+                media.append(supplement)
             paid = row.pop("paid_cents")
             refunded = row.pop("refunded_cents")
             frozen = row.pop("external_freeze_flag")
@@ -102,7 +136,7 @@ class Repository:
                 )
             ).fetchall()
         return CaseDossier(
-            case=CaseSummary.model_validate(row),
+            case=QueueCase.model_validate(row),
             limits=RefundLimits(
                 paid_cents=paid,
                 refunded_cents=refunded,
@@ -155,7 +189,9 @@ async def _evidence(conn: AsyncConnection[DictRow], case_id: str) -> list[Eviden
     rows = await (
         await conn.execute(
             f"""
-            SELECT {EVIDENCE_COLUMNS} FROM evidence_items WHERE case_id = %s
+            SELECT {EVIDENCE_COLUMNS}, coalesce(meta_json->>'origin', CASE source_type
+                WHEN 'POLICY' THEN 'policy' WHEN 'TOOL' THEN 'erp_ledger'
+                ELSE 'vision_extracted' END) AS origin FROM evidence_items WHERE case_id = %s
             ORDER BY source_type, evidence_id
             """,
             (case_id,),

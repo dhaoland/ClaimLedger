@@ -6,10 +6,12 @@
 
 ClaimLedger 面向二线争议与履约专员。它读取台账、核验图片标识、定位现行条款，生成带原文引用的退款建议。专员可以审阅、改判或冻结案件。发布新规后，系统圈选受影响的在途案，并保留每一版金额和条款的差异。
 
-![Live 工作台三栏视图，凭证匹配且初审退款 385 元](docs/assets/investigation.webp)
+![V1.1 工作台三栏视图，凭证匹配且初审退款 385 元](docs/assets/investigation.webp)
 
 | 演示 | 可核对的结果 |
 |---|---|
+| 陌生单与人工补件 | [ERP 台账导入](docs/assets/intake.webp) · [模糊退件补证与第二版裁定](docs/assets/supplement.webp) |
+| 发布前预览 | [按案展示受影响或沿用旧规的理由](docs/assets/preview.webp) |
 | 多模态取证与履约 | [账单凭证校验、审批与履约回执](docs/assets/fulfillment.webp) |
 | 新规冲击波 | [咖啡机召回从 ¥385 重算为 ¥420 + ¥30 券](docs/assets/policy-impact.webp) |
 | 并发争议 | [外部拒付冻结后，旧页面审批收到 409](docs/assets/approval-conflict.webp) |
@@ -65,6 +67,30 @@ flowchart LR
 政策、CAS 和恢复演练通过 **10/10**。50 对中 48 对的观测裁决相同。两臂均正确 47 对，仅全程思考正确 2 对，仅按需思考正确 0 对。全程思考与按需思考分别触发 230 和 26 次思考调用。逐案延迟差“按需 − 全程”的 P50 为 -8.96 秒。封网 Replay 逐条复现 300 条决策、演练结果和 Token 用量。
 
 判例治理使用两道门槛。校准后的余弦距离上限为 `0.225`。验证时，语义很近的反例仍可能明确否定原判例前提，因此裁决还须从当前陈述或台账核实同一特殊事实，例如何种已履约服务应从重复扣款中剔除。前提缺失时按现行成文条款和台账裁决。
+
+在按需思考臂中，EV-009 应退 ¥120，模型建议 ¥110。EV-039 应退 ¥110，模型建议 ¥120。两笔建议各偏差 ¥10，均通过余额与条款上限校验。确定性护栏负责封住越界金额。窗口内的权益判断仍取决于裁决能否把已履约项目与当案证据对应起来，审批人可查看引用并改判。
+
+## 三大渠道的条款来源
+
+| 渠道 | 工作台使用的规则与出处 |
+|---|---|
+| Amazon US | [退回商品扣费 G201725780](https://sellercentral.amazon.com/help/hub/reference/external/G201725780)、[A-to-z G202041210](https://sellercentral.amazon.com/help/hub/reference/external/G202041210)、[SAFE-T G202175000](https://sellercentral.amazon.com/help/hub/reference/external/G202175000)。SAFE-T 模板用历史 60 天与新 30 天窗口演示版本变更，演练日期可编辑。 |
+| Shopify | [Chargeback 与 Inquiry](https://help.shopify.com/en/manual/payments/chargebacks)、[Shopify Protect](https://help.shopify.com/en/manual/payments/shopify-payments/shopify-protect)、[Return Rules](https://help.shopify.com/en/manual/orders/refund-returns/return-rules)。拆封赠品扣减和批次召回是示例商家的具体约定。 |
+| TikTok Shop US | [Seller University 售后正式争议与申诉](https://seller-us.tiktok.com/university/essay?knowledge_id=3985068541478658)。条款分别记录常规退货、仓检、正式争议举证和申诉窗口。 |
+
+## 60 秒核心演示
+
+| 时间 | 操作与核对点 |
+|---|---|
+| 0–15 秒 | 在顶栏打开「导入/新建工单」，用 Shopify 咖啡机台账创建 CL-600，然后运行研判。实付 ¥600 减去台账内 ¥35 的拆封赠品，条款上限为 ¥565。 |
+| 15–35 秒 | 在 CL-1004 运行研判，查看反光铭牌的挂起原因。打开「录入人工核验」，填写核验人 `仓检专员`、实物序列号 `CX20-0031`、说明 `已当面核对退件序列号与外观。`。保存后点「同案重算」，查看第二版的补件依据与 Diff。 |
+| 35–60 秒 | 在 CL-1001 运行研判。点「发布新规」，选择 Shopify 批次召回，预览受影响案件与沿用旧规的原因，再确认发布。查看 ¥385 → ¥420 和新增 ¥30 券的字段差异。 |
+
+在全新 Replay 卷启动后运行 `pnpm --dir web exec node scripts/record-walkthrough.mjs <输出目录>`，生成 1500 × 1040 的 60 秒 WebM 录屏。
+
+Replay 按请求摘要匹配真实录制响应。使用表中的样例和核验原文可复现录制路径。自由编辑订单、照片或条款时，Live 模式为新的输入执行推理。
+
+另外三个订单样例可从同一抽屉选择。Amazon 破损单由仓检专员核对 `ERP-601-SN`，使用上表的核验说明，可查看按商品价 220 美元计算的 110 美元上限。SAFE-T 样例在首审后预览并发布 30 天窗口通告。TikTok Shop 样例自带反光照片，挂起后下载[清晰演示铭牌](http://127.0.0.1:8460/api/examples/clear-label.png)，在同一案卷补传并重算。
 
 ## 3 分钟免 Key 体验
 

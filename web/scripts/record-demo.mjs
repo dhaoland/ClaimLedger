@@ -13,7 +13,7 @@ try {
   const page = await context.newPage()
   page.setDefaultTimeout(120_000)
   const assert = expect.configure({ timeout: 120_000 })
-  assert((await (await context.request.get('/api/health')).json()).provider).toBe('live')
+  assert(['live','replay']).toContain((await (await context.request.get('/api/health')).json()).provider)
   await page.goto('/')
 
   async function investigate(title, caseId) {
@@ -32,6 +32,12 @@ try {
     await source.screenshot({ path: join(output, `${name}.png`), animations: 'disabled' })
   }
 
+  await page.getByRole('button',{name:'导入/新建工单'}).click()
+  await assert(page.getByLabel('订单 JSON · 金额单位为分')).toHaveValue(/ERP-600/)
+  await screenshot('intake')
+  await page.getByRole('button',{name:'创建工单'}).click()
+  assert((await investigate(/咖啡机退货复核/,'CL-600')).proposal.refund_cents).toBe(56500)
+
   const first = await investigate(/咖啡机漏水售后争议/, 'CL-1001')
   assert(first.visual_checks?.[0]?.status, JSON.stringify(first)).toBe('matched')
   assert(first.proposal?.refund_cents, first.proposal?.rationale).toBe(38500)
@@ -42,6 +48,16 @@ try {
   assert(mismatch.reason, JSON.stringify(mismatch)).toBe('identity_mismatch')
   const obscured = await context.request.post('/api/cases/CL-1004/runs', { timeout: 120_000 })
   assert((await obscured.json()).reason).toBe('unreadable_evidence')
+
+  await page.getByRole('button',{name:/反光铭牌争议/}).click()
+  await page.getByText('补传证据 / 录入人工核验').click()
+  await page.getByLabel('核验人').fill('仓检专员')
+  await page.getByLabel('实物序列号').fill('CX20-0031')
+  await page.getByLabel('核验说明').fill('已当面核对退件序列号与外观。')
+  await page.getByRole('button',{name:'保存补件'}).click()
+  await page.getByRole('button',{name:'同案重算'}).click()
+  await assert(page.getByText('Revision 2',{exact:true})).toBeVisible()
+  await screenshot('supplement')
 
   await investigate(/附账单凭证的重复计收/, 'CL-1005')
   await assert(page.getByTestId('proposed-refund')).toHaveText('¥120.00')
@@ -56,6 +72,8 @@ try {
   await stale.getByRole('button', { name: /订阅费用重复计收/ }).click()
   await assert(stale.getByRole('button', { name: '批准裁定' })).toBeEnabled()
   await stale.getByRole('button', { name: '暂停接收' }).click()
+  await page.getByRole('button', { name: '批准裁定' }).click()
+  await assert(page.getByRole('list', { name: '履约回执' }).getByText('已完成')).toHaveCount(2)
   await page.getByRole('button', { name: '注入拒付冻结' }).click()
   await assert(page.getByText('案件已冻结', { exact: true })).toBeVisible()
   await stale.getByRole('button', { name: '批准裁定' }).click()
@@ -68,6 +86,10 @@ try {
     new URL(item.url()).pathname === '/api/policies/publish' && item.request().method() === 'POST',
   )
   await page.getByRole('button', { name: '发布新规' }).click()
+  await page.getByRole('button', {name:'预览影响'}).click()
+  await assert(page.getByRole('button',{name:'确认发布'})).toBeVisible()
+  await screenshot('preview')
+  await page.getByRole('button', {name:'确认发布'}).click()
   const published = await publication
   assert(published.ok(), await published.text()).toBe(true)
   await assert(page.getByTestId('proposed-refund')).toHaveText('¥420.00')

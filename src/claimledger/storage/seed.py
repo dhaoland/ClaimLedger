@@ -12,7 +12,7 @@ from claimledger.execution import Cents, RefundLimits
 from claimledger.providers.runtime import ProviderMode, provider
 from claimledger.providers.search import SearchProvider
 from claimledger.retrieval.hybrid import vector_text
-from claimledger.retrieval.policies import PolicyTokenizer, load_policies
+from claimledger.retrieval.policies import CORPUS, PolicyTokenizer, load_policies
 from claimledger.settings import FIXTURES, database_url
 
 
@@ -96,13 +96,17 @@ class InvestigationSeed(Contract):
 
 
 async def seed_database(
-    search: SearchProvider, mode: ProviderMode, *, refresh_policy_vectors: bool = False
+    search: SearchProvider,
+    mode: ProviderMode,
+    *,
+    refresh_policy_vectors: bool = False,
+    corpus: Path = CORPUS,
 ) -> None:
     initial = load_seed()
     expanded = InvestigationSeed.model_validate_json(
         (FIXTURES / "investigation-v2.json").read_bytes()
     )
-    policies = load_policies()
+    policies = load_policies(corpus)
     tokenizer = PolicyTokenizer(
         [item.clause_id for item in policies]
         + [str(item["batch_code"]) for item in expanded.orders.values() if "batch_code" in item]
@@ -117,7 +121,9 @@ async def seed_database(
             )
         existing = dict(
             await (
-                await conn.execute("SELECT clause_id, embedding_origin FROM policy_clauses")
+                await conn.execute(
+                    "SELECT clause_id, embedding_origin FROM policy_clauses WHERE seed_version >= 3"
+                )
             ).fetchall()
         )
         pending = [
@@ -134,13 +140,18 @@ async def seed_database(
                         clause_id, doc_id, policy_epoch, status, specificity_tier, effective_from,
                         effective_to, parent_context, norm_content, refund_cap_cents, scope_json,
                         tokens_json, embedding, embedding_origin, seed_version
-                    ) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, 2)
+                    ) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, 3)
                     ON CONFLICT (clause_id) DO UPDATE SET
                         doc_id = EXCLUDED.doc_id, scope_json = EXCLUDED.scope_json,
                         tokens_json = EXCLUDED.tokens_json,
                         parent_context = EXCLUDED.parent_context,
                         norm_content = EXCLUDED.norm_content, embedding = EXCLUDED.embedding,
-                        embedding_origin = EXCLUDED.embedding_origin
+                        embedding_origin = EXCLUDED.embedding_origin,
+                        refund_cap_cents = EXCLUDED.refund_cap_cents,
+                        specificity_tier = EXCLUDED.specificity_tier,
+                        effective_from = EXCLUDED.effective_from,
+                        effective_to = EXCLUDED.effective_to,
+                        status = EXCLUDED.status, seed_version = 3
                     WHERE policy_clauses.policy_epoch = 1
                     """,
                     (
@@ -182,10 +193,10 @@ async def seed_database(
                 """
                 INSERT INTO orders (
                     order_id, paid_cents, refunded_cents, items_json, timeline_events, seed_version
-                ) VALUES (%s, %s, %s, %s, %s, 2)
+                ) VALUES (%s, %s, %s, %s, %s, 3)
                 ON CONFLICT (order_id) DO UPDATE SET items_json = EXCLUDED.items_json,
-                    timeline_events = EXCLUDED.timeline_events, seed_version = 2
-                WHERE orders.seed_version = 1
+                    seed_version = 3
+                WHERE orders.seed_version < 3
                 """,
                 (
                     record.order_id,

@@ -9,8 +9,8 @@
 实物售后退款以订单实付可退余额为上限。
 
 ### C-102 售后处理规则 📄
-<!-- {"scope":{"domain":"goods","gift_opened":true,"category":"coffee"},"specificity_tier":2,"refund_cap_cents":38500} -->
-已拆封赠品扣除 35 元，本案现金退款上限为 385 元。
+<!-- {"scope":{"domain":"goods","gift_opened":true,"category":"coffee"},"specificity_tier":2,"amount_rule":{"operator":"fixed_deduction"}} -->
+从实付可退余额中扣除出库明细记载的已拆封赠品价值，最低为零。
 
 ### C-090 已废止的按原价赔付规则
 <!-- {"scope":{"domain":"goods","category":"coffee"},"specificity_tier":6,"refund_cap_cents":50000,"status":"superseded","effective_to":"2025-07-01T00:00:00Z"} -->

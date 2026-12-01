@@ -41,6 +41,13 @@ class CaseSummary(Contract):
     hold_reason: str | None = None
 
 
+class QueueCase(CaseSummary):
+    fulfillment_state: Literal["unexecuted", "in_progress", "fulfilled"]
+    dispute_state: Literal[
+        "investigation", "needs_evidence", "review", "fulfillment", "chargeback", "closed"
+    ]
+
+
 class ProposalDraft(Contract):
     refund_cents: Cents
     clause_id: str = Field(min_length=1)
@@ -120,7 +127,7 @@ class ActionSummary(Contract):
 
 
 class CaseDossier(Contract):
-    case: CaseSummary
+    case: QueueCase
     limits: RefundLimits
     evidence: list[EvidenceItem]
     revision: Revision | None
@@ -176,6 +183,8 @@ class TraceDetail(Contract):
     code: str | None = None
     revision_id: UUID | None = None
     thinking_mode: Literal["fast", "vision", "reasoning"] | None = None
+    raw_context_bytes: int | None = Field(default=None, ge=0)
+    compacted_context_bytes: int | None = Field(default=None, ge=0)
     raw_tokens: int | None = Field(default=None, ge=0)
     compacted_tokens: int | None = Field(default=None, ge=0)
     tool_name: str | None = None

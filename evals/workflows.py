@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
@@ -124,7 +125,15 @@ async def prepare(
     if card is None:
         raise RuntimeError("reviewed development precedent was not derived")
     policy = PolicyImpactService(graph.repo, graph.search.provider, graph.chat, mode)
-    return await policy.publish(PublishPolicy()), previous, errors
+    return (
+        await policy.publish(
+            PublishPolicy(
+                markdown=Path(__file__).with_name("recall-v2.md").read_text(encoding="utf-8")
+            )
+        ),
+        previous,
+        errors,
+    )
 
 
 async def exercise(

@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from claimledger.contracts import Contract, Proposal, Revision, RunRejected, TraceDetail
 from claimledger.execution import Cents, RefundLimits, check_refund
 from claimledger.execution.actions import ActionName, ActionPayload, hash_for, key_for
+from claimledger.retrieval.policies import policy_limit
 from claimledger.storage.diff import proposal_diff
 from claimledger.storage.investigation import POLICY_LOCK, InvestigationRepository, epoch
 from claimledger.storage.repository import REVISION_COLUMNS, _append, _lock_case, lock_order
@@ -134,7 +135,7 @@ class ApprovalService:
             case = await (
                 await conn.execute(
                     """
-                    SELECT order_id, status, requested_cents, latest_revision_id,
+                    SELECT order_id, domain_type, status, requested_cents, latest_revision_id,
                         external_freeze_flag, review_epoch FROM dispute_cases WHERE case_id = %s
                     """,
                     (case_id,),
@@ -201,27 +202,54 @@ class ApprovalService:
     ) -> Proposal:
         ledger = await (
             await conn.execute(
-                "SELECT paid_cents, refunded_cents FROM orders WHERE order_id = %s",
+                """SELECT paid_cents, refunded_cents, items_json, least(statement_timestamp(),
+                    (items_json->0->>'policy_event_at')::timestamptz) AS rule_at
+                    FROM orders WHERE order_id = %s""",
                 (case["order_id"],),
             )
         ).fetchone()
+        if ledger is None:
+            raise ApprovalConflict("ledger_changed")
         policy = await (
             await conn.execute(
                 """
-                SELECT refund_cap_cents, (scope_json->>'compensation_cents')::bigint AS coupon_cap
-                FROM policy_clauses WHERE clause_id = %s AND status = 'active'
-                    AND policy_epoch <= %s AND effective_from <= statement_timestamp()
-                    AND (effective_to IS NULL OR effective_to > statement_timestamp())
+                SELECT refund_cap_cents, scope_json,
+                    (scope_json->>'compensation_cents')::bigint AS coupon_cap
+                FROM policy_clauses p WHERE clause_id = %s AND status = 'active'
+                    AND policy_epoch <= %s AND effective_from <= %s
+                    AND (effective_to IS NULL OR effective_to > %s)
+                    AND NOT EXISTS (SELECT 1 FROM policy_clauses n
+                        WHERE n.policy_epoch > %s AND n.status='active'
+                        AND n.specificity_tier >= p.specificity_tier
+                        AND n.effective_from <= %s AND (n.effective_to IS NULL OR n.effective_to>%s)
+                        AND n.scope_json->>'domain'=%s
+                        AND %s::jsonb @> (n.scope_json - 'domain' - 'compensation_cents'
+                                                       - 'amount_rule'))
                 """,
-                (revision.proposal.clause_id, revision.policy_epoch),
+                (
+                    revision.proposal.clause_id,
+                    revision.policy_epoch,
+                    ledger["rule_at"],
+                    ledger["rule_at"],
+                    revision.policy_epoch,
+                    ledger["rule_at"],
+                    ledger["rule_at"],
+                    case["domain_type"],
+                    Jsonb((ledger["items_json"] or [{}])[0]),
+                ),
             )
         ).fetchone()
-        if policy is None or ledger is None:
+        if policy is None:
             raise ApprovalConflict("policy_changed")
         limits = RefundLimits(
             paid_cents=ledger["paid_cents"],
             refunded_cents=ledger["refunded_cents"],
-            policy_cap_cents=policy["refund_cap_cents"],
+            policy_cap_cents=policy_limit(
+                policy["refund_cap_cents"],
+                policy["scope_json"],
+                ledger["paid_cents"] - ledger["refunded_cents"],
+                (ledger["items_json"] or [{}])[0],
+            ),
         )
         refund = (
             revision.proposal.refund_cents if command.refund_cents is None else command.refund_cents

@@ -38,7 +38,7 @@ async def provider(
         AsyncOpenAI(
             api_key=chat_key,
             base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-            timeout=45.0,
+            timeout=90.0,
             max_retries=0,
         ) as chat,
         search_client("EMBEDDING", EMBEDDING_BASE_URL) as embedding,

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './workbench-test'
 
 test('offline-demo exercises the full workbench with loopback traffic only', async ({ page, context, baseURL, request }) => {
   test.skip(process.env.CLAIMLEDGER_OFFLINE_DEMO !== '1', 'Requires an isolated fresh-volume stack')
@@ -25,6 +25,8 @@ test('offline-demo exercises the full workbench with loopback traffic only', asy
   await page.getByRole('button', { name: '运行研判' }).click()
   await expect(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
   await page.getByRole('button', { name: '发布新规' }).click()
+  await page.getByRole('button', {name:'预览影响'}).click()
+  await page.getByRole('button', {name:'确认发布'}).click()
   await expect(page.getByTestId('proposed-refund')).toHaveText('¥420.00')
   await expect(page.getByTestId('compensation')).toHaveText('补偿券 ¥30.00')
   await expect(page.getByTestId('revision-diff').locator('[data-side="before"]').getByText('¥385.00', { exact: true }).first()).toBeVisible()
@@ -33,6 +35,8 @@ test('offline-demo exercises the full workbench with loopback traffic only', asy
   await page.getByRole('button', { name: '运行研判' }).click()
   await expect(page.getByRole('button', { name: '批准裁定' })).toBeEnabled()
   await page.getByRole('button', { name: '暂停接收' }).click()
+  await expect(page.getByRole('status')).toHaveText('已暂停')
+  await page.waitForLoadState('networkidle')
   const frozen = await request.post('/api/cases/CL-1002/external-events', { data: { kind: 'chargeback' } })
   expect(frozen.ok()).toBe(true)
   await page.getByRole('button', { name: '批准裁定' }).click()

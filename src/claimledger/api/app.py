@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -18,7 +20,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import ValidationError
 
 from claimledger.api.workflow import process_work
-from claimledger.contracts import CaseDossier, CaseSummary, HeldRun, Revision, RunRejected
+from claimledger.contracts import CaseDossier, HeldRun, QueueCase, Revision, RunRejected
 from claimledger.evidence.media import render_media
 from claimledger.graphs.investigation import InvestigationGraph
 from claimledger.mcp.client import McpClient
@@ -34,6 +36,13 @@ from claimledger.storage.approval import (
     ApprovalRequest,
     ApprovalService,
     ExternalEvent,
+)
+from claimledger.storage.intake import (
+    ImportOrder,
+    Photo,
+    Verification,
+    append_evidence,
+    import_case,
 )
 from claimledger.storage.investigation import InvestigationRepository
 from claimledger.storage.policy_impact import PolicyImpactService, Publication, PublishPolicy
@@ -106,8 +115,39 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
         return {"status": "ok", "provider": service.mode}
 
     @api.get("/api/cases")
-    async def cases(request: Request) -> list[CaseSummary]:
+    async def cases(request: Request) -> list[QueueCase]:
         return await state(request).repository.list_cases()
+
+    @api.get("/api/examples/clear-label.png")
+    async def example_label() -> Response:
+        encoded = (ROOT / "fixtures/media/clear-label.base64").read_bytes()
+        return Response(base64.b64decode(encoded), media_type="image/png")
+
+    @api.get("/api/cases/examples/orders")
+    async def order_examples() -> dict:
+        return json.loads((ROOT / "fixtures/intake.json").read_text(encoding="utf-8"))
+
+    @api.post("/api/cases", status_code=201)
+    async def intake(request: Request, data: ImportOrder) -> dict[str, str]:
+        try:
+            return {"case_id": await import_case(state(request).repository, data)}
+        except RunRejected as error:
+            raise HTTPException(409, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @api.post("/api/cases/{case_id}/evidence", status_code=201)
+    async def supplement(
+        request: Request, case_id: str, data: Photo | Verification
+    ) -> dict[str, str]:
+        try:
+            return {"evidence_id": await append_evidence(state(request).repository, case_id, data)}
+        except CaseMissing:
+            raise HTTPException(404, "case_not_found") from None
+        except RunRejected as error:
+            raise HTTPException(409, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
 
     @api.get("/api/cases/{case_id}")
     async def dossier(request: Request, case_id: str) -> CaseDossier:
@@ -120,6 +160,10 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
     async def media(request: Request, case_id: str, media_id: str) -> Response:
         case = await dossier(request, case_id)
         image = state(request).graph.media.get(media_id)
+        if image is None:
+            stored = await state(request).repository.attachment(case_id, media_id)
+            if stored:
+                return Response(base64.b64decode(stored["image_base64"]), media_type=stored["mime"])
         if image is None or media_id not in case.media_ids:
             raise HTTPException(404, "media_not_found")
         return Response(render_media(image), media_type="image/png")
@@ -169,11 +213,25 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
             raise HTTPException(404, "case_not_found") from None
         return await dossier(request, case_id)
 
+    @api.get("/api/policies/templates")
+    async def templates() -> dict[str, str]:
+        return {
+            path.stem: path.read_text(encoding="utf-8")
+            for path in sorted((ROOT / "fixtures/changes").glob("*.md"))
+        }
+
+    @api.post("/api/policies/preview")
     @api.post("/api/policies/publish")
     async def publish(request: Request, command: PublishPolicy) -> Publication:
         try:
-            return await state(request).policies.publish(command)
-        except (RunRejected, ValidationError, ValueError):
+            return await state(request).policies.publish(
+                command, preview=request.url.path.endswith("/preview")
+            )
+        except RunRejected as error:
+            raise HTTPException(
+                409 if str(error) == "preview_changed" else 422, str(error)
+            ) from None
+        except (ValidationError, ValueError):
             raise HTTPException(422, "policy_publication_rejected") from None
         except ProviderError:
             raise HTTPException(502, "policy_provider_error") from None

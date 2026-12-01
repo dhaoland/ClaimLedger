@@ -27,7 +27,7 @@ from claimledger.contracts import (
 )
 from claimledger.evidence import EvidenceItem
 from claimledger.evidence.budget import BudgetExhausted, ContextBudgetManager
-from claimledger.evidence.media import MediaFixture, VisualReading, load_media, media_url
+from claimledger.evidence.media import VisualReading, load_media, media_url
 from claimledger.execution import RefundLimits, check_refund
 from claimledger.graphs.demo import verify_proposal
 from claimledger.graphs.features import PRODUCTION, RunFeatures
@@ -35,6 +35,7 @@ from claimledger.mcp.client import READ_TOOLS, McpClient, ToolError
 from claimledger.providers.deepseek import ChatProvider, Mode, chat_request
 from claimledger.providers.replay import ProviderError, Wire
 from claimledger.retrieval.hybrid import Candidate, HybridSearch
+from claimledger.retrieval.policies import policy_limit
 from claimledger.storage.investigation import (
     InvestigationInput,
     InvestigationRepository,
@@ -258,6 +259,10 @@ class InvestigationGraph:
 
     async def load(self, state: State) -> Wire:
         await self.event(state, "case.loaded")
+        key = state["inputs"].get("supplement_id")
+        if key:
+            original = await self.repo.original(state["inputs"]["case"]["case_id"], key)
+            return {"evidence": [original.model_dump(mode="json")]}
         return {}
 
     async def event(self, state: State, name: EventName, detail: TraceDetail | None = None) -> None:
@@ -271,12 +276,10 @@ class InvestigationGraph:
         system: str,
         payload: Wire,
         mode: Mode,
-        image: MediaFixture | None = None,
+        image: str | None = None,
     ) -> str:
         start = perf_counter()
-        response = await self.chat.complete(
-            chat_request(system, canonical(payload), mode, media_url(image) if image else None)
-        )
+        response = await self.chat.complete(chat_request(system, canonical(payload), mode, image))
         await self.event(
             state,
             "provider.completed",
@@ -293,7 +296,9 @@ class InvestigationGraph:
         await self.event(
             state,
             "context.prepared",
-            TraceDetail(raw_tokens=view.raw_tokens, compacted_tokens=view.compacted_tokens),
+            TraceDetail(
+                raw_context_bytes=view.raw_bytes, compacted_context_bytes=view.compacted_bytes
+            ),
         )
         return [{"evidence_id": item.evidence_id, "view": item.view} for item in view.tools]
 
@@ -387,10 +392,15 @@ class InvestigationGraph:
             evidence = {}
             for media_id in inputs.media_ids:
                 image = self.media.get(media_id)
-                if image is None:
-                    raise RunRejected("media_not_found")
+                if image:
+                    url = media_url(image)
+                else:
+                    uploaded = await self.repo.attachment(inputs.case.case_id, media_id)
+                    if uploaded is None:
+                        raise RunRejected("media_not_found")
+                    url = f"data:{uploaded['mime']};base64,{uploaded['image_base64']}"
                 raw = await self.request(
-                    state, VISION, {"task": "extract visible identifiers"}, "vision", image
+                    state, VISION, {"task": "extract visible identifiers"}, "vision", url
                 )
                 evidence[media_id] = VisualReading.model_validate_json(raw).model_dump(mode="json")
             item = await self.repo.store_evidence(
@@ -454,6 +464,16 @@ class InvestigationGraph:
         facts = {
             **ledger.model_dump(
                 exclude={
+                    *{
+                        k
+                        for k in (
+                            "channel",
+                            "scenario",
+                            "item_price_cents",
+                            "opened_gift_value_cents",
+                        )
+                        if getattr(ledger, k) is None
+                    },
                     "paid_cents",
                     "refunded_cents",
                     "remaining_cents",
@@ -462,6 +482,11 @@ class InvestigationGraph:
             ),
             **results.get("shipment_identity", {}),
         }
+        if inputs.supplement_id and not inputs.media_ids:
+            witness = await self.repo.original(inputs.case.case_id, inputs.supplement_id)
+            observed = json.loads(witness.norm_text_utf8_lf)["serial_number"]
+            if observed != facts.get("serial_number"):
+                raise RunRejected("identity_mismatch")
         query = f"{inputs.case.customer_claim}\n{canonical(facts)}"
         start = perf_counter()
         if self.features.hybrid:
@@ -476,10 +501,26 @@ class InvestigationGraph:
         if not eligible:
             raise RunRejected("no_current_policy")
         chosen = eligible[0]
+        formula = chosen.scope_json.get("amount_rule")
+        if (
+            isinstance(formula, dict)
+            and formula.get("operator") == "percentage_deduction"
+            and formula.get("fee_bps", 0) >= 2000
+        ):
+            if not (inputs.supplement_id and not inputs.media_ids):
+                raise RunRejected("warehouse_inspection_required")
         if any(
             item.specificity_tier == chosen.specificity_tier
-            and (item.refund_cap_cents, item.scope_json.get("compensation_cents"))
-            != (chosen.refund_cap_cents, chosen.scope_json.get("compensation_cents"))
+            and (
+                item.refund_cap_cents,
+                item.scope_json.get("amount_rule"),
+                item.scope_json.get("compensation_cents"),
+            )
+            != (
+                chosen.refund_cap_cents,
+                chosen.scope_json.get("amount_rule"),
+                chosen.scope_json.get("compensation_cents"),
+            )
             for item in eligible[1:]
         ):
             raise RunRejected("ambiguous_policy")
@@ -508,7 +549,9 @@ class InvestigationGraph:
             "limits": RefundLimits(
                 paid_cents=ledger.paid_cents,
                 refunded_cents=ledger.refunded_cents,
-                policy_cap_cents=chosen.refund_cap_cents,
+                policy_cap_cents=policy_limit(
+                    chosen.refund_cap_cents, chosen.scope_json, ledger.remaining_cents, facts
+                ),
             ).model_dump(mode="json"),
         }
 

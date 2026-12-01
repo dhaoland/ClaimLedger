@@ -98,8 +98,12 @@ async def metrics(repo: InvestigationRepository, run_id: UUID) -> Wire:
     details = [TraceDetail.model_validate(row["detail_json"]) for row in rows]
     return {
         "repairs": sum(row["node_name"] == "guard.repair" for row in rows),
-        "raw_context_units": sum(detail.raw_tokens or 0 for detail in details),
-        "compacted_context_units": sum(detail.compacted_tokens or 0 for detail in details),
+        "raw_context_units": sum(
+            detail.raw_context_bytes or detail.raw_tokens or 0 for detail in details
+        ),
+        "compacted_context_units": sum(
+            detail.compacted_context_bytes or detail.compacted_tokens or 0 for detail in details
+        ),
         "thinking_calls": sum(detail.thinking_mode == "reasoning" for detail in details),
         "vision_calls": sum(detail.thinking_mode == "vision" for detail in details),
         "tools": [detail.tool_name for detail in details if detail.tool_name],
@@ -159,14 +163,27 @@ async def evaluate(
 ) -> tuple[list[Wire], dict[str, Wire]]:
     transport = MeteredTransport(transport)
     search = SearchProvider(transport)
-    await seed_database(search, mode, refresh_policy_vectors=True)
+    # Pin the disposable assessment database to the exact policy corpus used at capture.
+    async with await AsyncConnection.connect(database_url()) as conn:
+        unseen = await (await conn.execute("SELECT 1 FROM case_revisions LIMIT 1")).fetchone()
+        if unseen:
+            raise RuntimeError("assessment requires an unused disposable database")
+        await conn.execute(
+            "DELETE FROM policy_clauses WHERE clause_id <> ALL(%s)",
+            ([item.clause_id for item in load_policies(Path(__file__).with_name("policies-v2"))],),
+        )
+    await seed_database(
+        search, mode, refresh_policy_vectors=True, corpus=Path(__file__).with_name("policies-v2")
+    )
     async with AsyncConnectionPool[AsyncConnection[DictRow]](
         database_url(),
         kwargs={"row_factory": dict_row},
         open=False,
     ) as pool:
         repo = InvestigationRepository(pool)
-        tokenizer = PolicyTokenizer(item.clause_id for item in load_policies())
+        tokenizer = PolicyTokenizer(
+            item.clause_id for item in load_policies(Path(__file__).with_name("policies-v2"))
+        )
         chain = HybridSearch(pool, search, tokenizer)
         chat = ChatProvider(transport)
         mcp = McpClient(os.environ["EVIDENCE_MCP_URL"])

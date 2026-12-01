@@ -64,6 +64,9 @@ def make_server() -> FastMCP:
             "category": item.get("category"),
             "promotion": item.get("promotion", False),
         }
+        for key in ("channel", "scenario", "item_price_cents", "opened_gift_value_cents"):
+            if key in item:
+                breakdown[key] = item[key]
         if "fulfilled_nonrefundable_cents" in item:
             breakdown["fulfilled_nonrefundable_cents"] = item["fulfilled_nonrefundable_cents"]
         return breakdown

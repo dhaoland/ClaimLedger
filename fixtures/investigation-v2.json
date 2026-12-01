@@ -1,9 +1,9 @@
 {
   "orders": {
-    "ORDER-1001": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0017","category":"coffee","gift_opened":true},
+    "ORDER-1001": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0017","category":"coffee","gift_opened":true,"opened_gift_value_cents":3500,"channel":"shopify"},
     "ORDER-1002": {"category":"duplicate_charge","bill_number":"SUB-1002"},
-    "ORDER-1003": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0028","category":"coffee","gift_opened":true},
-    "ORDER-1004": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0031","category":"coffee","gift_opened":true},
+    "ORDER-1003": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0028","category":"coffee","gift_opened":true,"opened_gift_value_cents":3500,"channel":"shopify"},
+    "ORDER-1004": {"model":"CL-X20","batch_code":"2026-11-B4","serial_number":"CX20-0031","category":"coffee","gift_opened":true,"opened_gift_value_cents":3500,"channel":"shopify"},
     "ORDER-1005": {"category":"duplicate_charge","bill_number":"SUB-1105"},
     "ORDER-1006": {"category":"duplicate_charge","bill_number":"SUB-1106"},
     "ORDER-1007": {"category":"duplicate_charge","bill_number":"SUB-1107","fulfilled_nonrefundable_cents":1000}

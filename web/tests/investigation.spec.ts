@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './workbench-test'
 
 test('investigation verifies the image and holds a contradictory order', async ({ page, request }) => {
   await page.goto('/')

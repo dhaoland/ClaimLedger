@@ -39,7 +39,11 @@ class Candidate(Contract):
 
     def matches(self, domain: str, facts: dict[str, object]) -> bool:
         return PolicyScope.model_validate(
-            {key: value for key, value in self.scope_json.items() if key != "compensation_cents"}
+            {
+                key: value
+                for key, value in self.scope_json.items()
+                if key in PolicyScope.model_fields
+            }
         ).matches(domain, facts)
 
 
@@ -106,12 +110,19 @@ class HybridSearch:
         vector = None
         if mode != "sparse":
             vector = (await self.provider.embed([query]))[0]
-        args = (epoch, at, at, domain)
+        scoped = (
+            ACTIVE
+            + """
+            AND (scope_json->>'channel' IS NULL OR scope_json->>'channel' = %s)
+            AND (scope_json->>'scenario' IS NULL OR scope_json->>'scenario' = %s)
+        """
+        )
+        args = (epoch, at, at, domain, facts.get("channel"), facts.get("scenario"))
         async with self.pool.connection() as conn:
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             rows = await (
                 await conn.execute(
-                    f"SELECT {COLUMNS} FROM policy_clauses WHERE {ACTIVE} ORDER BY clause_id", args
+                    f"SELECT {COLUMNS} FROM policy_clauses WHERE {scoped} ORDER BY clause_id", args
                 )
             ).fetchall()
             retired = await (
@@ -135,7 +146,7 @@ class HybridSearch:
                     await conn.execute(
                         f"""
                         SELECT clause_id FROM policy_clauses
-                        WHERE {ACTIVE} AND embedding IS NOT NULL
+                        WHERE {scoped} AND embedding IS NOT NULL
                         ORDER BY embedding <=> %s::vector, clause_id LIMIT 12
                         """,
                         (*args, vector_text(vector)),
@@ -168,7 +179,7 @@ class HybridSearch:
                 {
                     key: value
                     for key, value in row["scope_json"].items()
-                    if key != "compensation_cents"
+                    if key in PolicyScope.model_fields
                 }
             ).matches(domain, facts)
         ]

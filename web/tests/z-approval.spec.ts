@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './workbench-test'
 
 test('approval updates the dossier and a stale tab receives a conflict', async ({ page, context }) => {
   await page.goto('/')

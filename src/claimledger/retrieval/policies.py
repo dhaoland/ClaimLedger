@@ -1,12 +1,12 @@
 import json
 import re
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, Self
 
 import jieba
-from pydantic import Field
+from pydantic import AwareDatetime, Field, model_validator
 
-from claimledger.contracts import Contract
+from claimledger.contracts import Contract, RunRejected
 from claimledger.evidence import normalize_text
 from claimledger.execution import Cents
 from claimledger.settings import FIXTURES
@@ -22,6 +22,8 @@ class PolicyScope(Contract):
     category: str | None = None
     gift_opened: bool | None = None
     promotion: bool | None = None
+    channel: Literal["amazon", "shopify", "tiktok_shop"] | None = None
+    scenario: str | None = None
 
     def matches(self, domain: str, facts: dict[str, object]) -> bool:
         if self.domain != domain:
@@ -32,14 +34,55 @@ class PolicyScope(Contract):
         )
 
 
+class AmountRule(Contract):
+    operator: Literal["absolute_cap", "fixed_deduction", "percentage_deduction"]
+    amount_cents: Cents | None = None
+    fee_bps: int | None = Field(default=None, strict=True, ge=0, le=10000)
+
+    @model_validator(mode="after")
+    def parameters(self) -> Self:
+        if (self.operator == "absolute_cap") != (self.amount_cents is not None):
+            raise ValueError("absolute_cap requires amount_cents")
+        if (self.operator == "percentage_deduction") != (self.fee_bps is not None):
+            raise ValueError("percentage_deduction requires fee_bps")
+        return self
+
+
+def policy_limit(cap: int, scope: dict, remaining: int, facts: dict) -> int:
+    raw = scope.get("amount_rule")
+    if raw is None:
+        return cap
+    rule = AmountRule.model_validate(raw)
+    if rule.amount_cents is not None:
+        return rule.amount_cents
+    if rule.fee_bps is not None:
+        price = facts.get("item_price_cents")
+        if type(price) is not int or price < 0:
+            raise RunRejected("missing_item_price")
+        return (price * (10000 - rule.fee_bps) + 5000) // 10000
+    gift = facts.get("opened_gift_value_cents")
+    if type(gift) is not int or gift < 0:
+        raise RunRejected("missing_opened_gift_value")
+    return max(0, remaining - gift)
+
+
 class Rules(Contract):
     scope: PolicyScope
     specificity_tier: int = Field(gt=0)
-    refund_cap_cents: Cents
+    refund_cap_cents: Cents = 9007199254740991
+    amount_rule: AmountRule | None = None
     compensation_cents: Cents = 0
     status: Literal["active", "superseded"] = "active"
-    effective_from: str = "2025-01-01T00:00:00Z"
-    effective_to: str | None = None
+    effective_from: AwareDatetime = Field(default="2025-01-01T00:00:00Z", validate_default=True)
+    effective_to: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def interval(self) -> Self:
+        if self.effective_to and self.effective_to <= self.effective_from:
+            raise ValueError("invalid_policy_interval")
+        if self.amount_rule and self.refund_cap_cents != 9007199254740991:
+            raise ValueError("specify amount_rule or refund_cap_cents")
+        return self
 
 
 class Clause(Rules):
@@ -57,6 +100,11 @@ class Clause(Rules):
         return {
             **self.scope.model_dump(exclude_none=True),
             "compensation_cents": self.compensation_cents,
+            **(
+                {"amount_rule": self.amount_rule.model_dump(exclude_none=True)}
+                if self.amount_rule
+                else {}
+            ),
         }
 
 
@@ -94,10 +142,10 @@ def parse_policy(doc_id: str, markdown: str) -> list[Clause]:
     return clauses
 
 
-def load_policies() -> list[Clause]:
+def load_policies(directory=CORPUS) -> list[Clause]:
     return [
         clause
-        for path in sorted(CORPUS.glob("*.md"))
+        for path in sorted(directory.glob("*.md"))
         for clause in parse_policy(path.stem, path.read_text(encoding="utf-8"))
     ]
 

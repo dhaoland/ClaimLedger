@@ -4,18 +4,19 @@ import {
   Landmark, LoaderCircle, Minus, Play, Quote, RotateCw, Scale, ScanSearch, ShieldCheck, ShieldX, Snowflake, Wallet, Wrench, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { api, casePath, type Dossier, type Evidence, type Limits, type Revision, type Span, type VisualCheck } from './api'
+import { api, disputeAxis, casePath, type Dossier, type Evidence, type Limits, type Revision, type Span, type VisualCheck } from './api'
 import { ApprovalPanel } from './approval-panel'
 import { domainLabel, errorText, exclusion, money } from './lib/format'
 import { TracePanel } from './trace-panel'
 import { Badge, DomainIcon, StatusBadge } from './ui'
 import { useTrace } from './use-trace'
+import { Supplement } from './intake'
 import { RevisionDiff } from './workbench-tools'
 
 const evidenceType = {
   POLICY: { label: '条款原文', icon: FileText },
-  TOOL: { label: '取证记录', icon: Wrench },
-  MEDIA: { label: '凭证记录', icon: ImageIcon },
+  TOOL: { label: 'ERP / 物流台账', icon: Wrench },
+  MEDIA: { label: 'VLM 视觉提取', icon: ImageIcon },
 } as const
 
 const visualStatus: Record<VisualCheck['status'], { label: string; tone: 'accent' | 'danger' | 'warn' }> = {
@@ -37,7 +38,7 @@ function EvidenceCard({ item, citation }: { item: Evidence; citation?: Span }) {
   return <details className="evidence" open={matching !== undefined}>
     <summary>
       <ChevronRight size={14} className="chev" aria-hidden="true" />
-      <span className="ev-type"><Icon size={14} aria-hidden="true" />{type.label} <code>{item.evidence_id}</code></span>
+      <span className="ev-type"><Icon size={14} aria-hidden="true" />{item.origin === "human_verified" ? "人工 / 仓库核验" : item.origin === "attachment" ? "上传原图" : type.label} <code>{item.evidence_id}</code></span>
       {matching ? <span className="cited"><Quote size={11} aria-hidden="true" />已引用</span> : <span />}
       <code title={item.content_hash}>{item.content_hash.replace(/^sha256:/, '').slice(0, 8)}</code>
     </summary>
@@ -48,7 +49,7 @@ function EvidenceCard({ item, citation }: { item: Evidence; citation?: Span }) {
 
 function GuardMeter({ requested, refund, limits }: { requested: number; refund: number; limits: Limits }) {
   const ledger = limits.paid_cents - limits.refunded_cents
-  const cap = limits.policy_cap_cents
+  const cap = limits.policy_cap_cents === Number.MAX_SAFE_INTEGER ? ledger : limits.policy_cap_cents
   const scale = Math.max(requested, ledger, cap, refund, 1)
   const pct = (value: number) => `${Math.min(100, (value / scale) * 100)}%`
   const withinLedger = refund <= ledger
@@ -192,7 +193,7 @@ export function ActiveCase({ id }: { id: string }) {
             <span className="meta-item"><DomainIcon domain={data.case.domain_type} />{domainLabel[data.case.domain_type]}</span>
             <span className="meta-sep" />
             <span className="meta-item">订单 <code>{data.case.order_id}</code></span>
-            <StatusBadge status={data.case.status} />
+            <StatusBadge status={data.case.status} /><Badge>履约 · {{unexecuted:"未执行",in_progress:"执行中",fulfilled:"已退款/发券"}[data.case.fulfillment_state]}</Badge><Badge>争议 · {disputeAxis(data.case)}</Badge>
             {data.external_freeze_flag && <Badge tone="danger"><Snowflake size={11} aria-hidden="true" />外部冻结</Badge>}
           </div>
           <div className="dossier-title-row">
@@ -200,20 +201,21 @@ export function ActiveCase({ id }: { id: string }) {
             {runnable && <Button onClick={() => run.mutate(held ? data.active_run_id : null)}
               disabled={run.isPending || data.case.status === 'investigating' || (held && !data.active_run_id)}>
               {run.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : held ? <RotateCw size={15} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-              {run.isPending ? '研判中…' : held ? '重新检查证据' : '运行研判'}
+              {run.isPending ? '研判中…' : held ? '重新检查证据' : data.case.hold_reason === 'evidence_added' ? '同案重算' : '运行研判'}
             </Button>}
           </div>
-          <p className="claim"><Quote size={14} aria-hidden="true" /><span>{data.case.customer_claim}</span></p>
+          <p className="claim"><Quote size={14} aria-hidden="true" /><span>客户陈述 · {data.case.customer_claim}</span></p>
         </header>
 
+        {runnable && (held || data.case.status === 'review') && <Supplement id={id} refresh={async () => {await Promise.all([cache.invalidateQueries({queryKey:['dossier',id]}),cache.invalidateQueries({queryKey:['cases']})])}} />}
         {run.isError && <p role="alert" className="callout"><CircleAlert size={15} aria-hidden="true" /><span>{errorText(run.error.message)}</span></p>}
         {data.case.hold_reason && <div className="callout" data-tone="warn"><CircleAlert size={15} aria-hidden="true" />
-          <p>已挂起待人工调查 · <strong role="alert" data-testid="hold-reason">{errorText(data.case.hold_reason)}</strong></p></div>}
+          <p>{data.case.hold_reason === "chargeback" ? "拒付冻结 · Shopify Payments 美国站费用 $15，举证期限以银行通知为准（通常 7–21 天）" : data.case.hold_reason === "evidence_added" ? "已归档补件，可同案重算" : "已挂起待人工调查"} · <strong role="alert" data-testid="hold-reason">{errorText(data.case.hold_reason)}</strong></p></div>}
 
         <dl className="kpis">
           <div><dt><Wallet size={12} aria-hidden="true" />客户申请</dt><dd>{money(data.case.requested_cents)}</dd></div>
           <div><dt><Landmark size={12} aria-hidden="true" />账本剩余</dt><dd>{money(data.limits.paid_cents - data.limits.refunded_cents)}</dd></div>
-          <div><dt><Gavel size={12} aria-hidden="true" />条款上限</dt>{proposal ? <dd>{money(data.limits.policy_cap_cents)}</dd> : <dd className="pending">待研判</dd>}</div>
+          <div><dt><Gavel size={12} aria-hidden="true" />条款上限</dt>{proposal ? <dd>{data.limits.policy_cap_cents === Number.MAX_SAFE_INTEGER ? "按实付可退余额" : money(data.limits.policy_cap_cents)}</dd> : <dd className="pending">待研判</dd>}</div>
         </dl>
 
         {data.revision ? <Verdict data={data} /> : <div className="empty-verdict">
@@ -229,7 +231,7 @@ export function ActiveCase({ id }: { id: string }) {
 
         <section className="card" aria-label="原始证据">
           <div className="card-head"><h3><FileText size={14} aria-hidden="true" />原始证据</h3><span className="muted">{data.evidence.length} 条 · 不可变</span></div>
-          <div className="evidence-list">
+          <div className="evidence-list"><details className="evidence"><summary>客户陈述 · customer_statement</summary><p>{data.case.customer_claim}</p></details>
             {data.evidence.map((item) => <EvidenceCard key={`${item.evidence_id}/${data.revision?.revision_id ?? ''}`} item={item} citation={proposal?.citation} />)}
             {data.evidence.length === 0 && <p className="muted" style={{ padding: '0.8rem 1rem' }}>运行研判后在此归档取证原文。</p>}
           </div>

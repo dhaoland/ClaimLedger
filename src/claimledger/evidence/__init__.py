@@ -22,6 +22,17 @@ class EvidenceItem(BaseModel):
     evidence_id: str = Field(min_length=1)
     case_id: str = Field(min_length=1)
     source_type: Literal["POLICY", "TOOL", "MEDIA"]
+    origin: (
+        Literal[
+            "customer_statement",
+            "erp_ledger",
+            "vision_extracted",
+            "human_verified",
+            "attachment",
+            "policy",
+        ]
+        | None
+    ) = None
     norm_text_utf8_lf: str
     content_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
 

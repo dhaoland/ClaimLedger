@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from claimledger.contracts import (
     CaseSummary,
     Contract,
+    FieldChange,
     HeldRun,
     PrecedentRef,
     Proposal,
@@ -21,6 +22,7 @@ from claimledger.contracts import (
 from claimledger.evidence import EvidenceItem, content_hash, normalize_text
 from claimledger.execution import Cents, RefundLimits, check_refund
 from claimledger.retrieval.hybrid import ACTIVE, COLUMNS, Candidate
+from claimledger.retrieval.policies import policy_limit
 from claimledger.storage.diff import proposal_diff
 from claimledger.storage.repository import (
     CASE_COLUMNS,
@@ -38,6 +40,7 @@ POLICY_LOCK = 43121001
 
 class InvestigationInput(Contract):
     case: CaseSummary
+    supplement_id: str | None = None
     media_ids: list[str]
     policy_epoch: int
     as_of: datetime
@@ -54,6 +57,17 @@ async def epoch(conn: AsyncConnection[DictRow]) -> int:
 
 
 class InvestigationRepository(Repository):
+    async def attachment(self, case_id: str, media_id: str) -> DictRow | None:
+        async with self.pool.connection() as conn:
+            return await (
+                await conn.execute(
+                    """SELECT meta_json->>'mime' AS mime,
+                meta_json->>'image_base64' AS image_base64 FROM evidence_items
+                WHERE case_id=%s AND evidence_id=%s AND meta_json->>'origin'='attachment'""",
+                    (case_id, media_id),
+                )
+            ).fetchone()
+
     async def evaluation_input(self, case_id: str, policy_epoch: int) -> InvestigationInput:
         async with self.pool.connection() as conn:
             row = await (
@@ -92,9 +106,11 @@ class InvestigationRepository(Repository):
             row = await (
                 await conn.execute(
                     f"""
-                    SELECT {CASE_COLUMNS}, c.media_refs, c.external_freeze_flag, c.active_run_id,
-                        statement_timestamp() AS as_of
-                    FROM dispute_cases c WHERE c.case_id = %s
+                    SELECT {CASE_COLUMNS}, c.media_refs, c.supplement_id,
+                        c.external_freeze_flag, c.active_run_id,
+                        least(statement_timestamp(),
+                            (o.items_json->0->>'policy_event_at')::timestamptz) AS as_of
+                    FROM dispute_cases c JOIN orders o USING(order_id) WHERE c.case_id = %s
                     """,
                     (case_id,),
                 )
@@ -109,6 +125,19 @@ class InvestigationRepository(Repository):
             if frozen or status not in permitted or (resume is not None and active_id != resume):
                 raise RunRejected("case_not_available")
             media = row.pop("media_refs")
+            supplement = row.pop("supplement_id")
+            if supplement:
+                media = (
+                    [supplement]
+                    if await (
+                        await conn.execute(
+                            "SELECT 1 FROM evidence_items WHERE evidence_id=%s AND "
+                            "meta_json->>'origin'='attachment'",
+                            (supplement,),
+                        )
+                    ).fetchone()
+                    else []
+                )
             as_of = row.pop("as_of")
             await conn.execute(
                 """
@@ -122,6 +151,7 @@ class InvestigationRepository(Repository):
             return InvestigationInput(
                 case=CaseSummary.model_validate(row),
                 media_ids=media,
+                supplement_id=supplement,
                 policy_epoch=await epoch(conn),
                 as_of=as_of,
                 trigger=trigger,
@@ -223,9 +253,10 @@ class InvestigationRepository(Repository):
             row = await (
                 await conn.execute(
                     """
-                    SELECT o.paid_cents, o.refunded_cents, c.external_freeze_flag,
+                    SELECT o.paid_cents, o.refunded_cents, o.items_json, c.external_freeze_flag,
                         c.active_run_id, c.status, c.latest_revision_id, c.review_epoch,
-                        statement_timestamp() AS at,
+                        least(statement_timestamp(),
+                            (o.items_json->0->>'policy_event_at')::timestamptz) AS at,
                         c.requested_cents
                     FROM dispute_cases c JOIN orders o USING (order_id)
                     WHERE c.case_id = %s
@@ -261,7 +292,12 @@ class InvestigationRepository(Repository):
             limits = RefundLimits(
                 paid_cents=row["paid_cents"],
                 refunded_cents=row["refunded_cents"],
-                policy_cap_cents=chosen.refund_cap_cents,
+                policy_cap_cents=policy_limit(
+                    chosen.refund_cap_cents,
+                    chosen.scope_json,
+                    row["paid_cents"] - row["refunded_cents"],
+                    (row["items_json"] or [{}])[0],
+                ),
             )
             if proposal.limits != limits or check_refund(proposal.refund_cents, limits):
                 raise RunRejected("ledger_changed")
@@ -274,7 +310,27 @@ class InvestigationRepository(Repository):
                     )
                 ).fetchone()
                 prior = Revision.model_validate(previous)
-            changes = proposal_diff(prior, proposal)
+            changes = list(proposal_diff(prior, proposal))
+            # The held investigation is an immutable non-monetary first assessment.
+            first_held = None
+            if inputs.supplement_id and (
+                prior is None or inputs.supplement_id not in prior.evidence_ids
+            ):
+                first_held = await (
+                    await conn.execute(
+                        """SELECT detail_json->>'code' AS reason FROM trace_spans
+                    WHERE case_id=%s AND node_name='run.held' ORDER BY seq DESC LIMIT 1""",
+                        (case_id,),
+                    )
+                ).fetchone()
+
+                changes.append(
+                    FieldChange(
+                        field="supplement",
+                        before=(first_held or {}).get("reason", "待审"),
+                        after=inputs.supplement_id,
+                    )
+                )
             record = await (
                 await conn.execute(
                     f"""
@@ -331,4 +387,8 @@ class LedgerAmounts(Contract):
     gift_opened: bool | None = None
     category: str | None = None
     promotion: bool = False
+    channel: str | None = None
+    scenario: str | None = None
+    item_price_cents: Cents | None = None
+    opened_gift_value_cents: Cents | None = None
     fulfilled_nonrefundable_cents: Cents | None = None

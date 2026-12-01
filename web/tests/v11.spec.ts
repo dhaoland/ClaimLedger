@@ -1,0 +1,23 @@
+import { expect, test } from './workbench-test'
+
+test('imports an ERP order and resolves an unreadable return on the same dossier', async ({page}) => {
+  await page.goto('/')
+  await page.getByRole('button',{name:'导入/新建工单'}).click()
+  await expect(page.getByLabel('订单 JSON · 金额单位为分')).toHaveValue(/ERP-600/)
+  await page.getByRole('button',{name:'创建工单'}).click()
+  await expect(page.getByRole('heading',{name:'咖啡机退货复核'})).toBeVisible()
+  await page.getByRole('button',{name:'运行研判'}).click()
+  await expect(page.getByTestId('proposed-refund')).toHaveText('¥565.00')
+  await page.getByRole('button',{name:/反光铭牌争议/}).click()
+  await page.getByRole('button',{name:'运行研判'}).click()
+  await expect(page.getByTestId('hold-reason')).toBeVisible()
+  await page.getByText('补传证据 / 录入人工核验').click()
+  await page.getByLabel('核验人').fill('仓检专员')
+  await page.getByLabel('实物序列号').fill('CX20-0031')
+  await page.getByLabel('核验说明').fill('已当面核对退件序列号与外观。')
+  await page.getByRole('button',{name:'保存补件'}).click()
+  await page.getByRole('button',{name:'同案重算'}).click()
+  await expect(page.getByText('Revision 2',{exact:true})).toBeVisible()
+  await expect(page.getByTestId('revision-diff')).toContainText('unreadable_evidence')
+  await expect(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
+})

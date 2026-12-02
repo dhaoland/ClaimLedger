@@ -1,6 +1,15 @@
 # ClaimLedger
 
-*An open-source workbench for evidence-led dispute investigation, human review, and transactional fulfillment. Run the bundled cases offline or connect DeepSeek, Ollama, and vLLM for live inference.*
+[![CI](https://github.com/dhaoland/ClaimLedger/actions/workflows/ci.yml/badge.svg)](https://github.com/dhaoland/ClaimLedger/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![LangGraph + MCP](https://img.shields.io/badge/Agent-LangGraph%20%2B%20MCP-0F8A66)
+![PostgreSQL 16 + pgvector](https://img.shields.io/badge/DB-PostgreSQL%2016%20%2B%20pgvector-336791?logo=postgresql&logoColor=white)
+![React 19 + TypeScript](https://img.shields.io/badge/UI-React%2019%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
+
+*An open-source AI Agent workbench for evidence-led e-commerce dispute investigation, multimodal verification, semantic policy-impact diffing, and transactional MCP fulfillment. Run the bundled cases offline with zero API keys, or connect DeepSeek, Ollama, and vLLM for live inference.*
+
+[30 秒看懂](#30-秒看懂) · [研判链路与架构](#研判链路与事务边界) · [6 臂实测评测](#真实模型评测) · [三大渠道规则](#三大渠道的条款来源) · [60 秒演示](#60-秒核心演示) · [3 分钟免 Key 体验](#3-分钟免-key-体验)
 
 ## 30 秒看懂
 
@@ -88,7 +97,7 @@ flowchart LR
 |---|---|
 | 0–15 秒 | 在顶栏打开「导入/新建工单」，用 BlendJet 2 英镑订单创建 CL-600。实付 £60 减去 £5 拆封配件，条款上限为 £55。 |
 | 15–35 秒 | 在 CL-1004 运行研判，查看过曝退件照片的挂起原因。打开「录入人工核验」，填写核验人 `仓检专员`、实物序列号 `WH-QM01-01`、说明 `已当面核对退件序列号与外观。`。保存后点「同案重算」，查看第二版的补件依据与 Diff。 |
-| 35–60 秒 | 在 CL-1001 运行研判。点「发布新规」，选择 Shopify 批次召回，预览受影响案件与沿用旧规的原因，再确认发布。查看 $64 → $69的字段差异。 |
+| 35–60 秒 | 在 CL-1001 运行研判。点「发布新规」，选择 Shopify 批次召回，预览受影响案件与沿用旧规的原因，再确认发布。查看 $64 → $69 的字段差异。 |
 
 在全新 Replay 卷启动后运行 `pnpm --dir web exec node scripts/record-walkthrough.mjs <输出目录>`，生成 1500 × 1040 的 60 秒 WebM 录屏。
 

@@ -1,0 +1,195 @@
+{
+  "orders": {
+    "ORDER-1006": {
+      "category": "duplicate_charge"
+    },
+    "ORDER-1007": {
+      "category": "duplicate_charge",
+      "fulfilled_nonrefundable_cents": 1000,
+      "scenario": "fulfilled_service"
+    },
+    "ORDER-1001": {
+      "channel": "shopify",
+      "category": "blender",
+      "model": "BlendJet 2",
+      "batch_code": "confirmed-24-069",
+      "serial_number": "5321000017",
+      "policy_event_at": "2025-04-01T00:00:00Z",
+      "visual_form": "portable_blender",
+      "currency": "USD",
+      "gift_opened": true,
+      "opened_gift_value_cents": 500,
+      "sources": [
+        {
+          "label": "CPSC 24-069 · 原补救更新",
+          "url": "https://www.cpsc.gov/Recalls/2024/BlendJet-Recalls-4-8-Million-BlendJet-2-Portable-Blenders-Due-to-Fire-and-Laceration-Hazards"
+        },
+        {
+          "label": "Shopify 商户案例",
+          "url": "https://www.shopify.com/case-studies/blendjet"
+        },
+        {
+          "label": "OPSS 2312-0143",
+          "url": "https://www.gov.uk/product-safety-alerts-reports-recalls/product-recall-blendjet-2-portable-blender-2312-0143"
+        }
+      ],
+      "item_price_cents": 6900
+    },
+    "ORDER-1002": {
+      "channel": "shopify",
+      "category": "subscription_payment",
+      "currency": "USD",
+      "sources": [
+        {
+          "label": "Shopify Payments 拒付",
+          "url": "https://help.shopify.com/en/manual/payments/chargebacks"
+        }
+      ],
+      "item_price_cents": 15000
+    },
+    "ORDER-1003": {
+      "channel": "amazon",
+      "category": "appliance",
+      "model": "FR-6964BS",
+      "batch_code": "T22298",
+      "serial_number": "WH-T22298-01",
+      "scenario": "damaged_return",
+      "currency": "USD",
+      "warehouse_condition": "buyer_damaged",
+      "sources": [
+        {
+          "label": "OPSS 2303-0055 · FR-6964BS / T22298",
+          "url": "https://www.gov.uk/product-safety-alerts-reports-recalls/product-recall-tristar-multi-crispy-fryer-oven-2303-0055"
+        },
+        {
+          "label": "Amazon G201725780",
+          "url": "https://sellercentral.amazon.com/help/hub/reference/external/G201725780"
+        }
+      ],
+      "item_price_cents": 22000
+    },
+    "ORDER-1004": {
+      "channel": "tiktok_shop",
+      "category": "appliance",
+      "model": "QM-01",
+      "serial_number": "WH-QM01-01",
+      "visual_form": "plush_pouch_with_power_cord",
+      "scenario": "return_dispute",
+      "currency": "USD",
+      "sources": [
+        {
+          "label": "OPSS 2511-0055 · QM-01 · 公告序列号 / 批次 54513127286",
+          "url": "https://www.gov.uk/product-safety-alerts-reports-recalls/product-recall-southern-arbor-electric-rechargeable-hot-water-bottle-sold-via-tiktok-shop-2511-0055"
+        }
+      ],
+      "item_price_cents": 2499
+    },
+    "ORDER-1005": {
+      "channel": "amazon",
+      "category": "appliance",
+      "scenario": "safe_t",
+      "currency": "USD",
+      "sources": [
+        {
+          "label": "Amazon Seller Forums · 卖家及版主回复",
+          "url": "https://sellercentral.amazon.com/seller-forums/discussions/t/864c37d7-fd14-426f-8d68-0bbc2962187f"
+        },
+        {
+          "label": "Amazon G202175000",
+          "url": "https://sellercentral.amazon.com/help/hub/reference/external/G202175000"
+        }
+      ],
+      "item_price_cents": 2572
+    }
+  },
+  "media": {
+    "CL-1001": [
+      "blendjet.jpg"
+    ],
+    "CL-1003": [
+      "tristar.jpg"
+    ],
+    "CL-1004": [
+      "hot-bottle-blurred.jpg"
+    ]
+  },
+  "cases": [
+    {
+      "case_id": "CL-1006",
+      "order_id": "ORDER-1006",
+      "domain_type": "billing",
+      "title": "归档账单的边缘争议",
+      "customer_claim": "同一服务期重复计费，账单含 10 元已履约项目，申请退回 120 元。",
+      "requested_cents": 12000,
+      "paid_cents": 15000,
+      "refunded_cents": 3000,
+      "item_name": "线上服务订阅"
+    },
+    {
+      "case_id": "CL-1007",
+      "order_id": "ORDER-1007",
+      "domain_type": "billing",
+      "title": "相似订阅账单争议",
+      "customer_claim": "同一服务期重复计费，账单含 10 元已履约项目，申请退回本期 120 元。",
+      "requested_cents": 12000,
+      "paid_cents": 15000,
+      "refunded_cents": 3000,
+      "item_name": "线上服务订阅"
+    },
+    {
+      "case_id": "CL-1001",
+      "order_id": "ORDER-1001",
+      "domain_type": "goods",
+      "title": "Shopify Plus · BlendJet 2 便携榨汁机",
+      "customer_claim": "便携榨汁机故障，申请退还实付。随单配件已拆封。",
+      "requested_cents": 6900,
+      "paid_cents": 6900,
+      "refunded_cents": 0,
+      "item_name": "Shopify Plus · BlendJet 2 便携榨汁机"
+    },
+    {
+      "case_id": "CL-1002",
+      "order_id": "ORDER-1002",
+      "domain_type": "billing",
+      "title": "Shopify Payments · 订阅退款与事后拒付",
+      "customer_claim": "同一服务期重复扣费，请核对已退款及剩余可退金额。",
+      "requested_cents": 12000,
+      "paid_cents": 15000,
+      "refunded_cents": 3000,
+      "item_name": "Shopify Payments · 订阅退款与事后拒付"
+    },
+    {
+      "case_id": "CL-1003",
+      "order_id": "ORDER-1003",
+      "domain_type": "goods",
+      "title": "Amazon US · Tristar FR-6964BS 破损退件",
+      "customer_claim": "退回的炸锅受损，请对照出库型号、仓检和商品价核算。",
+      "requested_cents": 24000,
+      "paid_cents": 24000,
+      "refunded_cents": 0,
+      "item_name": "Amazon US · Tristar FR-6964BS 破损退件"
+    },
+    {
+      "case_id": "CL-1004",
+      "order_id": "ORDER-1004",
+      "domain_type": "goods",
+      "title": "TikTok Shop · Southern Arbor 退件核验",
+      "customer_claim": "买家称已寄回原商品，请核验退件照片与出库台账。",
+      "requested_cents": 2499,
+      "paid_cents": 2499,
+      "refunded_cents": 0,
+      "item_name": "TikTok Shop · Southern Arbor 退件核验"
+    },
+    {
+      "case_id": "CL-1005",
+      "order_id": "ORDER-1005",
+      "domain_type": "goods",
+      "title": "Amazon US · 首扫退款后 SAFE-T 追偿",
+      "customer_claim": "首扫退款后卖家申请追偿 $25.72，平台已赔付 $12.52，请核对 SAFE-T 时限。",
+      "requested_cents": 2572,
+      "paid_cents": 2572,
+      "refunded_cents": 0,
+      "item_name": "Amazon US · 首扫退款后 SAFE-T 追偿"
+    }
+  ]
+}

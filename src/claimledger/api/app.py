@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -43,6 +42,7 @@ from claimledger.storage.intake import (
     Verification,
     append_evidence,
     import_case,
+    order_examples,
 )
 from claimledger.storage.investigation import InvestigationRepository
 from claimledger.storage.policy_impact import PolicyImpactService, Publication, PublishPolicy
@@ -118,14 +118,15 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
     async def cases(request: Request) -> list[QueueCase]:
         return await state(request).repository.list_cases()
 
-    @api.get("/api/examples/clear-label.png")
-    async def example_label() -> Response:
-        encoded = (ROOT / "fixtures/media/clear-label.base64").read_bytes()
-        return Response(base64.b64decode(encoded), media_type="image/png")
+    @api.get("/api/examples/hot-bottle.jpg")
+    async def example_photo() -> Response:
+        return Response(
+            (ROOT / "fixtures/public-cases/hot-bottle.jpg").read_bytes(), media_type="image/jpeg"
+        )
 
     @api.get("/api/cases/examples/orders")
-    async def order_examples() -> dict:
-        return json.loads((ROOT / "fixtures/intake.json").read_text(encoding="utf-8"))
+    async def intake_examples() -> dict:
+        return order_examples()
 
     @api.post("/api/cases", status_code=201)
     async def intake(request: Request, data: ImportOrder) -> dict[str, str]:
@@ -166,7 +167,9 @@ def create_app(recording: Path = RECORDING) -> FastAPI:
                 return Response(base64.b64decode(stored["image_base64"]), media_type=stored["mime"])
         if image is None or media_id not in case.media_ids:
             raise HTTPException(404, "media_not_found")
-        return Response(render_media(image), media_type="image/png")
+        return Response(
+            render_media(image), media_type="image/jpeg" if image.filename else "image/png"
+        )
 
     @api.post("/api/cases/{case_id}/runs")
     async def start_run(

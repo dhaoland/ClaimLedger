@@ -4,7 +4,7 @@ import {
   Landmark, LoaderCircle, Minus, Play, Quote, RotateCw, Scale, ScanSearch, ShieldCheck, ShieldX, Snowflake, Wallet, Wrench, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { api, disputeAxis, casePath, type Dossier, type Evidence, type Limits, type Revision, type Span, type VisualCheck } from './api'
+import { api, disputeAxis, casePath, type Currency, type Dossier, type Evidence, type Limits, type Revision, type Span, type VisualCheck } from './api'
 import { ApprovalPanel } from './approval-panel'
 import { domainLabel, errorText, exclusion, money } from './lib/format'
 import { TracePanel } from './trace-panel'
@@ -26,7 +26,7 @@ const visualStatus: Record<VisualCheck['status'], { label: string; tone: 'accent
 }
 
 const fieldLabel: Record<string, string> = {
-  batch_code: '批次', serial: '序列号', serial_number: '序列号', sn: '序列号', model: '型号',
+  visual_form: '商品外观', batch_code: '批次', serial: '序列号', serial_number: '序列号', sn: '序列号', model: '型号',
   invoice_id: '账单号', invoice: '账单号', bill_number: '账单号', order_id: '订单号', amount: '金额', sku: 'SKU',
 }
 
@@ -47,7 +47,7 @@ function EvidenceCard({ item, citation }: { item: Evidence; citation?: Span }) {
   </details>
 }
 
-function GuardMeter({ requested, refund, limits }: { requested: number; refund: number; limits: Limits }) {
+function GuardMeter({ requested, refund, limits, currency }: { currency: Currency; requested: number; refund: number; limits: Limits }) {
   const ledger = limits.paid_cents - limits.refunded_cents
   const cap = limits.policy_cap_cents === Number.MAX_SAFE_INTEGER ? ledger : limits.policy_cap_cents
   const scale = Math.max(requested, ledger, cap, refund, 1)
@@ -62,17 +62,17 @@ function GuardMeter({ requested, refund, limits }: { requested: number; refund: 
     </div>
     <div className="guard-track" aria-hidden="true">
       <div className="guard-fill" style={{ width: pct(refund) }} />
-      <span className="guard-tick" data-kind="ledger" style={{ left: pct(ledger) }} title={`账本剩余 ${money(ledger)}`} />
-      <span className="guard-tick" data-kind="cap" style={{ left: pct(cap) }} title={`条款上限 ${money(cap)}`} />
-      <span className="guard-tick" data-kind="claim" style={{ left: pct(requested) }} title={`客户申请 ${money(requested)}`} />
+      <span className="guard-tick" data-kind="ledger" style={{ left: pct(ledger) }} title={`账本剩余 ${money(ledger, currency)}`} />
+      <span className="guard-tick" data-kind="cap" style={{ left: pct(cap) }} title={`条款上限 ${money(cap, currency)}`} />
+      <span className="guard-tick" data-kind="claim" style={{ left: pct(requested) }} title={`客户申请 ${money(requested, currency)}`} />
     </div>
     <div className="guard-legend">
-      <div><span><i data-kind="refund" />建议退款</span><b>{money(refund)}</b></div>
-      <div><span><i data-kind="ledger" />账本剩余余额{withinLedger && <em className="check"><Check size={11} aria-hidden="true" />未超出</em>}</span><b>{money(ledger)}</b></div>
-      <div><span><i data-kind="cap" />现行条款上限{withinCap && <em className="check"><Check size={11} aria-hidden="true" />未超出</em>}</span><b>{money(cap)}</b></div>
-      <div><span><i data-kind="claim" />客户申请</span><b>{money(requested)}</b></div>
+      <div><span><i data-kind="refund" />建议退款</span><b>{money(refund, currency)}</b></div>
+      <div><span><i data-kind="ledger" />账本剩余余额{withinLedger && <em className="check"><Check size={11} aria-hidden="true" />未超出</em>}</span><b>{money(ledger, currency)}</b></div>
+      <div><span><i data-kind="cap" />现行条款上限{withinCap && <em className="check"><Check size={11} aria-hidden="true" />未超出</em>}</span><b>{money(cap, currency)}</b></div>
+      <div><span><i data-kind="claim" />客户申请</span><b>{money(requested, currency)}</b></div>
     </div>
-    <p className="ledger-stamp">拆账校验 · 裁定时实付 {money(limits.paid_cents)} · 已退 {money(limits.refunded_cents)}</p>
+    <p className="ledger-stamp">拆账校验 · 裁定时实付 {money(limits.paid_cents, currency)} · 已退 {money(limits.refunded_cents, currency)}</p>
   </div>
 }
 
@@ -83,15 +83,15 @@ function Verdict({ data }: { data: Dossier }) {
     <div className="verdict-grid">
       <div>
         <div className="eyebrow">退款建议 <code className="rev-tag">Revision {revision.rev_number}</code></div>
-        <p className="refund" data-testid="proposed-refund">{money(proposal.refund_cents)}</p>
-        {proposal.compensation_cents > 0 && <p className="coupon-amount" data-testid="compensation">补偿券 {money(proposal.compensation_cents)}</p>}
+        <p className="refund" data-testid="proposed-refund">{money(proposal.refund_cents, data.case.currency)}</p>
+        {proposal.compensation_cents > 0 && <p className="coupon-amount" data-testid="compensation">补偿券 {money(proposal.compensation_cents, data.case.currency)}</p>}
         <div className="verdict-chips">
           <span className="chip"><Gavel size={12} aria-hidden="true" />引用条款 <code>{proposal.clause_id}</code></span>
           <span className="chip"><Hash size={12} aria-hidden="true" />规则版本 {revision.policy_epoch}</span>
           {revision.used_precedents.length > 0 && <span className="chip"><BookMarked size={12} aria-hidden="true" />参考判例 {revision.used_precedents.length}</span>}
         </div>
       </div>
-      <GuardMeter requested={data.case.requested_cents} refund={proposal.refund_cents} limits={proposal.limits} />
+      <GuardMeter currency={data.case.currency} requested={data.case.requested_cents} refund={proposal.refund_cents} limits={proposal.limits} />
     </div>
     <p className="rationale"><span className="rationale-label">裁定理由</span>{proposal.rationale}</p>
   </section>
@@ -204,6 +204,11 @@ export function ActiveCase({ id }: { id: string }) {
               {run.isPending ? '研判中…' : held ? '重新检查证据' : data.case.hold_reason === 'evidence_added' ? '同案重算' : '运行研判'}
             </Button>}
           </div>
+          {!!data.case.sources.length && <details><summary>原型出处与照片归属</summary>
+            <p>交易订单台账为基于公开事件脱敏构建的演练账本，商品实物图与规则出处取自公开官方资料。</p>
+            {data.case.sources.filter(s => s.url.startsWith('https://')).map(s => <p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></p>)}
+            {data.media_ids.length > 0 && <p>公告商品照 © Crown copyright · UK OPSS · <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">OGL v3.0</a></p>}
+          </details>}
           <p className="claim"><Quote size={14} aria-hidden="true" /><span>客户陈述 · {data.case.customer_claim}</span></p>
         </header>
 
@@ -213,9 +218,9 @@ export function ActiveCase({ id }: { id: string }) {
           <p>{data.case.hold_reason === "chargeback" ? "拒付冻结 · Shopify Payments 美国站费用 $15，举证期限以银行通知为准（通常 7–21 天）" : data.case.hold_reason === "evidence_added" ? "已归档补件，可同案重算" : "已挂起待人工调查"} · <strong role="alert" data-testid="hold-reason">{errorText(data.case.hold_reason)}</strong></p></div>}
 
         <dl className="kpis">
-          <div><dt><Wallet size={12} aria-hidden="true" />客户申请</dt><dd>{money(data.case.requested_cents)}</dd></div>
-          <div><dt><Landmark size={12} aria-hidden="true" />账本剩余</dt><dd>{money(data.limits.paid_cents - data.limits.refunded_cents)}</dd></div>
-          <div><dt><Gavel size={12} aria-hidden="true" />条款上限</dt>{proposal ? <dd>{data.limits.policy_cap_cents === Number.MAX_SAFE_INTEGER ? "按实付可退余额" : money(data.limits.policy_cap_cents)}</dd> : <dd className="pending">待研判</dd>}</div>
+          <div><dt><Wallet size={12} aria-hidden="true" />客户申请</dt><dd>{money(data.case.requested_cents, data.case.currency)}</dd></div>
+          <div><dt><Landmark size={12} aria-hidden="true" />账本剩余</dt><dd>{money(data.limits.paid_cents - data.limits.refunded_cents, data.case.currency)}</dd></div>
+          <div><dt><Gavel size={12} aria-hidden="true" />条款上限</dt>{proposal ? <dd>{data.limits.policy_cap_cents === Number.MAX_SAFE_INTEGER ? "按实付可退余额" : money(data.limits.policy_cap_cents, data.case.currency)}</dd> : <dd className="pending">待研判</dd>}</div>
         </dl>
 
         {data.revision ? <Verdict data={data} /> : <div className="empty-verdict">
@@ -240,7 +245,7 @@ export function ActiveCase({ id }: { id: string }) {
     </main>
     <aside className="rail" aria-label="审阅与运行链路">
       {data && <ApprovalPanel dossier={data} />}
-      {data?.revision && <RevisionDiff revision={data.revision} />}
+      {data?.revision && <RevisionDiff currency={data.case.currency} revision={data.revision} />}
       <TracePanel trace={trace} />
     </aside>
   </>

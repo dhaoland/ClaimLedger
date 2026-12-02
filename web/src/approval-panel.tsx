@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api, ApiError, casePath, type Dossier } from './api'
 
-import { money } from './lib/format'
+import { currencySymbol, money } from './lib/format'
 
 type Decision = 'approve' | 'override' | 'reject'
 
@@ -123,12 +123,12 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
         {changed && <Button variant="outline" size="sm" onClick={() => setExpected(revision.revision_id)}>采用当前版本审阅</Button>}
         {editing ? <div className="approval-form">
           <div className="field">
-            <label htmlFor={`refund-${id}`}>退款金额（元）</label>
-            <div className="input-wrap"><span aria-hidden="true">¥</span><input id={`refund-${id}`} value={refund} inputMode="decimal" onChange={(event) => setRefund(event.target.value)} /></div>
+            <label htmlFor={`refund-${id}`}>退款金额（{dossier.case.currency === 'CNY' ? '元' : dossier.case.currency}）</label>
+            <div className="input-wrap"><span aria-hidden="true">{currencySymbol[dossier.case.currency]}</span><input id={`refund-${id}`} value={refund} inputMode="decimal" onChange={(event) => setRefund(event.target.value)} /></div>
           </div>
           <div className="field">
-            <label htmlFor={`coupon-${id}`}>补偿金额（元）</label>
-            <div className="input-wrap"><span aria-hidden="true">¥</span><input id={`coupon-${id}`} value={coupon} inputMode="decimal" onChange={(event) => setCoupon(event.target.value)} /></div>
+            <label htmlFor={`coupon-${id}`}>补偿金额（{dossier.case.currency === 'CNY' ? '元' : dossier.case.currency}）</label>
+            <div className="input-wrap"><span aria-hidden="true">{currencySymbol[dossier.case.currency]}</span><input id={`coupon-${id}`} value={coupon} inputMode="decimal" onChange={(event) => setCoupon(event.target.value)} /></div>
           </div>
           <div className="field wide">
             <label htmlFor={`note-${id}`}>改判理由</label>
@@ -160,7 +160,7 @@ export function ApprovalPanel({ dossier }: { dossier: Dossier }) {
         <ul className="action-list" aria-label="履约回执">
           {dossier.actions.map((action) => <li key={action.action_key} data-status={action.status}>
             <ActionIcon status={action.status} />
-            <span>{actions[action.tool_name] ?? action.tool_name}{action.receipt_json?.receipt_id && <small className="receipt-ref"><code>{action.receipt_json.receipt_id}</code>{typeof action.receipt_json.amount_cents === "number" && <> · {money(action.receipt_json.amount_cents)}</>}</small>}</span>
+            <span>{actions[action.tool_name] ?? action.tool_name}{action.receipt_json?.receipt_id && <small className="receipt-ref"><code>{action.receipt_json.receipt_id}</code>{typeof action.receipt_json.amount_cents === "number" && <> · {money(action.receipt_json.amount_cents, dossier.case.currency)}</>}</small>}</span>
             <strong>{statuses[action.status] ?? action.status}</strong>
           </li>)}
         </ul>

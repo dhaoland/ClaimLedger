@@ -9,13 +9,14 @@ from PIL import Image, ImageDraw, ImageFont
 from claimledger.contracts import Contract
 from claimledger.settings import FIXTURES
 
-type MediaKind = Literal["label", "receipt"]
+type MediaKind = Literal["label", "receipt", "photo"]
 
 
 class MediaFixture(Contract):
     media_id: str
     kind: MediaKind
-    lines: tuple[str, ...]
+    filename: str | None = None
+    lines: tuple[str, ...] = ()
     glare: bool = False
 
 
@@ -25,6 +26,7 @@ class VisualReading(Contract):
     batch_code: str | None = None
     serial_number: str | None = None
     bill_number: str | None = None
+    visual_form: str | None = None
 
 
 MANIFEST = FIXTURES / "media" / "manifest.json"
@@ -34,13 +36,21 @@ def load_media() -> dict[str, MediaFixture]:
     import json
 
     return {
-        item.media_id: item
-        for raw in json.loads(MANIFEST.read_text(encoding="utf-8"))
-        if (item := MediaFixture.model_validate(raw))
+        **{
+            path.name: MediaFixture(media_id=path.name, kind="photo", filename=path.name)
+            for path in (FIXTURES / "public-cases").glob("*.jpg")
+        },
+        **{
+            item.media_id: item
+            for raw in json.loads(MANIFEST.read_text(encoding="utf-8"))
+            if (item := MediaFixture.model_validate(raw))
+        },
     }
 
 
 def render_media(item: MediaFixture) -> bytes:
+    if item.filename:
+        return (FIXTURES / "public-cases" / item.filename).read_bytes()
     image = Image.new("RGB", (640, 360), "#30373b" if item.kind == "label" else "#3e4744")
     draw = ImageDraw.Draw(image)
     body = "#d7d6cb" if item.kind == "label" else "#f1ede0"
@@ -67,7 +77,8 @@ def render_media(item: MediaFixture) -> bytes:
 
 
 def media_url(item: MediaFixture) -> str:
-    return "data:image/png;base64," + base64.b64encode(render_media(item)).decode("ascii")
+    mime = "image/jpeg" if item.filename else "image/png"
+    return f"data:{mime};base64," + base64.b64encode(render_media(item)).decode("ascii")
 
 
 def main() -> None:
@@ -76,7 +87,7 @@ def main() -> None:
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     for item in load_media().values():
-        (args.output / f"{item.media_id}.png").write_bytes(render_media(item))
+        (args.output / (item.filename or f"{item.media_id}.png")).write_bytes(render_media(item))
 
 
 if __name__ == "__main__":

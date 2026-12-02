@@ -78,7 +78,11 @@ def make_server() -> FastMCP:
             row = await order(conn, order_id)
         item = row["items_json"][0] if row["items_json"] else {}
         return {
-            name: item.get(name) for name in ("model", "batch_code", "serial_number", "bill_number")
+            **{
+                name: item.get(name)
+                for name in ("model", "batch_code", "serial_number", "bill_number")
+            },
+            **{name: item[name] for name in ("visual_form", "warehouse_condition") if name in item},
         }
 
     @service.tool()

@@ -37,14 +37,14 @@ BEGIN
     ) THEN RAISE EXCEPTION 'billing seed mismatch'; END IF;
 
     BEGIN
-        UPDATE evidence_items SET norm_text_utf8_lf = 'changed' WHERE evidence_id = 'CL-1001-policy-v1';
+        UPDATE evidence_items SET norm_text_utf8_lf = 'changed' WHERE evidence_id = 'CL-1001-ledger-v1';
     EXCEPTION WHEN check_violation THEN
         blocked := SQLERRM LIKE 'immutable snapshot%';
     END;
     IF NOT blocked THEN RAISE EXCEPTION 'immutable evidence update unexpectedly succeeded'; END IF;
 
     BEGIN
-        DELETE FROM evidence_items WHERE evidence_id = 'CL-1001-policy-v1';
+        DELETE FROM evidence_items WHERE evidence_id = 'CL-1001-ledger-v1';
         RAISE EXCEPTION 'immutable evidence deletion unexpectedly succeeded';
     EXCEPTION WHEN check_violation THEN NULL;
     END;

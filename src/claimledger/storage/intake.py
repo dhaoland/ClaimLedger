@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import json
 from io import BytesIO
 from typing import Annotated, Literal, Self
 from uuid import uuid4
@@ -11,9 +12,10 @@ from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, Field, model_validator
 
-from claimledger.contracts import Contract, RunRejected
+from claimledger.contracts import Contract, RunRejected, SourceLink
 from claimledger.evidence import content_hash, normalize_text
 from claimledger.execution import Cents
+from claimledger.settings import FIXTURES
 from claimledger.storage.investigation import epoch
 from claimledger.storage.repository import Repository, _lock_case
 
@@ -67,6 +69,10 @@ class ImportOrder(Contract):
     model: Text | None = None
     serial_number: Text | None = None
     batch_code: Text | None = None
+    currency: Literal["CNY", "USD", "GBP"] = "CNY"
+    visual_form: str | None = None
+    warehouse_condition: Literal["buyer_damaged"] | None = None
+    sources: list[SourceLink] = Field(default_factory=list, max_length=12)
     attachment: Photo | None = None
 
     @model_validator(mode="after")
@@ -76,6 +82,19 @@ class ImportOrder(Contract):
         if self.opened_gift_value_cents and not self.gift_opened:
             raise ValueError("opened_gift_value_requires_opened_gift")
         return self
+
+
+def order_examples() -> dict:
+    examples = json.loads((FIXTURES / "intake.json").read_text(encoding="utf-8"))
+    for example in examples.values():
+        filename = example.pop("sample_photo", None)
+        if filename:
+            photo = (FIXTURES / "public-cases" / filename).read_bytes()
+            example["attachment"] = {
+                "kind": "photo",
+                "image_base64": base64.b64encode(photo).decode(),
+            }
+    return examples
 
 
 async def archive(

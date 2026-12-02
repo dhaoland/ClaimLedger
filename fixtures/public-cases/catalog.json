@@ -1,0 +1,35 @@
+[
+  {
+    "photos": [
+      {
+        "file": "tristar.jpg",
+        "caption": "OPSS 公告展示的炸炉、零售外箱与识别标签",
+        "source": "https://assets.publishing.service.gov.uk/media/64da456860d123000d32c4c0/2303-0055-product-recall-air-fryer.pdf",
+        "page": 1,
+        "sha256": "f2f3f4ca55d5d00992fccf84e478c078ff35d8c71799f6ff512f046bc98e83c9",
+        "source_sha256": "e090d19783c4ccd8437a0a5bad490346fde12e4eebede813d3e551b20562d220"
+      },
+      {
+        "file": "blendjet.jpg",
+        "caption": "OPSS 公告展示的 BlendJet 2 整机、拆分部件、包装及配件",
+        "source": "https://assets.publishing.service.gov.uk/media/658ed34380a3bb000e9d05f7/2312-0143-product-recall-blendjet-portable-blender.pdf",
+        "page": 1,
+        "sha256": "8c049fce842de8a3892874a698ec38d0566fafed80ea28f7a861755ff49b7644",
+        "source_sha256": "ef764d515316fbf972909af1ac3fc328e79631954cf6a7d108d1f229e06cd416"
+      },
+      {
+        "file": "hot-bottle.jpg",
+        "caption": "OPSS 公告展示的热水袋及随附电源配件",
+        "source": "https://assets.publishing.service.gov.uk/media/696537715534c732221e0db7/2511-0055-product-recall-electric-rechargeable-hot-water-bottle.pdf",
+        "page": 1,
+        "sha256": "1784dab048b922b556f48e40b7b386d3e32d3c07990e32afd9108e4dad741cff",
+        "source_sha256": "5222588b9111ee3c8e9c1da09c5e500c66ed200eee02ec96dd5bf17a9596ebdc"
+      },
+      {
+        "file": "hot-bottle-blurred.jpg",
+        "derived_from": "hot-bottle.jpg",
+        "sha256": "c5c55e0322832ac4d3eda845faa4af95b38537547a5b57266c6d77126a52d650"
+      }
+    ]
+  }
+]

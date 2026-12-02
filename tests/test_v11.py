@@ -1,15 +1,19 @@
 import base64
+import hashlib
 import json
 import time
+from io import BytesIO
 
 import httpx
 import pytest
+from PIL import Image
 
 from claimledger.retrieval.policies import AmountRule, policy_limit
 from claimledger.settings import FIXTURES
+from claimledger.storage.intake import order_examples
 from tests.test_fulfillment import sql
 
-SAMPLES = json.loads((FIXTURES / "intake.json").read_text(encoding="utf-8"))
+SAMPLES = order_examples()
 
 
 def submit(client: httpx.Client, path: str, body: dict | None = None) -> dict:
@@ -59,16 +63,14 @@ def test_formula_operands_and_half_up() -> None:
         AmountRule(operator="percentage_deduction", fee_bps=10001)
 
 
-def test_import_and_warehouse_supplement(integration: httpx.Client) -> None:
-    submit(integration, "cases", SAMPLES["coffee"])
-    assert investigate(integration, "CL-600")["proposal"]["limits"]["policy_cap_cents"] == 56500
-    assert integration.post("/api/cases", json=SAMPLES["coffee"]).status_code == 409
+def test_import_and_warehouse_inspection(integration: httpx.Client) -> None:
+    submit(integration, "cases", SAMPLES["blendjet"])
+    assert investigate(integration, "CL-600")["proposal"]["limits"]["policy_cap_cents"] == 5500
+    assert integration.post("/api/cases", json=SAMPLES["blendjet"]).status_code == 409
     submit(integration, "cases", SAMPLES["damaged"])
-    assert investigate(integration, "CL-601")["reason"] == "warehouse_inspection_required"
-    key = inspect_unit(integration, "CL-601", "ERP-601-SN")["evidence_id"]
     result = investigate(integration, "CL-601")
     assert result["proposal"]["limits"]["policy_cap_cents"] == 11000
-    assert key in result["evidence_ids"] and result["rev_number"] == 2
+    assert result["visual_checks"][0]["extracted"]["model"] == "FR-6964BS"
     err = integration.post(
         "/api/cases/CL-601/approval",
         json={
@@ -85,8 +87,8 @@ def test_blurred_return_and_human_review(integration: httpx.Client) -> None:
     case = "CL-603"
     submit(integration, "cases", SAMPLES["return_dispute"])
     assert investigate(integration, case)["reason"] == "unreadable_evidence"
-    image = integration.get("/api/examples/clear-label.png")
-    assert image.headers["content-type"] == "image/png"
+    image = integration.get("/api/examples/hot-bottle.jpg")
+    assert image.headers["content-type"] == "image/jpeg"
     key = submit(
         integration,
         f"cases/{case}/evidence",
@@ -98,7 +100,7 @@ def test_blurred_return_and_human_review(integration: httpx.Client) -> None:
     case = "CL-1004"
     if integration.get("/api/cases/" + case).json()["case"]["status"] == "open":
         assert investigate(integration, case)["reason"] == "unreadable_evidence"
-    key = inspect_unit(integration, case, "CX20-0031")["evidence_id"]
+    key = inspect_unit(integration, case, "WH-QM01-01")["evidence_id"]
     result = investigate(integration, case)
     assert result["rev_number"] == 2 and key in result["evidence_ids"]
     assert any(row["after"] == key for row in result["diff_from_prev"])
@@ -144,7 +146,10 @@ def test_time_window_preview_and_incremental_safe_t(integration: httpx.Client) -
     assert integration.post("/api/policies/publish", json=changed).status_code == 422
     data = {"doc_id": "safe-t-30", "markdown": safe}
     for route in ["preview", "publish"]:
-        assert submit(integration, "policies/" + route, data)["affected_case_ids"] == ["CL-602"]
+        assert submit(integration, "policies/" + route, data)["affected_case_ids"] == [
+            "CL-1005",
+            "CL-602",
+        ]
     revision = original
     for _ in range(100):
         revision = integration.get("/api/cases/CL-602").json()["revision"]
@@ -181,3 +186,41 @@ def test_chargeback_keeps_original_receipt(integration: httpx.Client) -> None:
     assert updated["case"]["fulfillment_state"] == "fulfilled"
     assert receipts[0] in [a["receipt_json"] for a in updated["actions"]]
     assert integration.post(url + "/approval", json=command).status_code == 409
+
+
+def test_opss_attachment_integrity_and_case_provenance() -> None:
+    directory = FIXTURES / "public-cases"
+    catalog = json.loads((directory / "catalog.json").read_bytes())
+    photos = {photo["file"]: photo for case in catalog for photo in case["photos"]}
+    assert set(photos) == {
+        "blendjet.jpg",
+        "tristar.jpg",
+        "hot-bottle.jpg",
+        "hot-bottle-blurred.jpg",
+    }
+    for name, photo in photos.items():
+        raw = (directory / name).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == photo["sha256"]
+        with Image.open(BytesIO(raw)) as image:
+            assert image.format == "JPEG" and not image.getexif() and "xmp" not in image.info
+    for example, filename in (
+        ("blendjet", "blendjet.jpg"),
+        ("damaged", "tristar.jpg"),
+        ("return_dispute", "hot-bottle-blurred.jpg"),
+    ):
+        order = SAMPLES[example]
+        assert (
+            base64.b64decode(order["attachment"]["image_base64"])
+            == (directory / filename).read_bytes()
+        )
+        assert all(source["url"].startswith("https://") for source in order["sources"])
+
+
+def test_wrong_return_preserves_actual_model_and_holds(integration: httpx.Client) -> None:
+    submit(integration, "cases", SAMPLES["wrong_item"])
+    result = investigate(integration, "CL-604")
+    assert result["reason"] == "identity_mismatch"
+    visual = result["visual_checks"][0]
+    assert visual["status"] == "mismatch"
+    assert visual["extracted"]["model"] == "FR-6964BS"
+    assert visual["compared"]["model"] == "BlendJet 2"

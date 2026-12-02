@@ -24,6 +24,8 @@ CASE_COLUMNS = """
 QUEUE_COLUMNS = (
     CASE_COLUMNS
     + """,
+    coalesce(o.items_json->0->>'currency','CNY') AS currency,
+    coalesce(o.items_json->0->'sources','[]') AS sources,
     CASE WHEN EXISTS (SELECT 1 FROM action_executions a WHERE a.case_id=c.case_id
                  AND a.tool_name IN ('refund','issue_compensation') AND a.status='succeeded')
             THEN 'fulfilled'
@@ -60,7 +62,8 @@ class Repository:
         async with self.pool.connection() as conn:
             rows = await (
                 await conn.execute(
-                    f"SELECT {QUEUE_COLUMNS} FROM dispute_cases c ORDER BY c.case_id"
+                    f"SELECT {QUEUE_COLUMNS} FROM dispute_cases c "
+                    "JOIN orders o USING(order_id) ORDER BY c.case_id"
                 )
             ).fetchall()
         return [QueueCase.model_validate(row) for row in rows]

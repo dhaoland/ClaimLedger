@@ -1,4 +1,8 @@
+export type Currency = 'CNY' | 'USD' | 'GBP'
+
 export interface CaseSummary {
+  currency: Currency
+  sources: {label: string; url: string}[]
   case_id: string
   order_id: string
   domain_type: 'goods' | 'billing'
@@ -55,6 +59,7 @@ export interface PrecedentCard {
 }
 
 export interface Precedent extends PrecedentCard {
+  currency: Currency
   source_revision_id: string
   revoked: boolean
   created_at: string

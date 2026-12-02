@@ -12,9 +12,9 @@ test('uses the bundled TikTok return photos and previews a standalone SAFE-T cha
   await expect(page.getByTestId('hold-reason')).toBeVisible()
   await page.getByText('补传证据 / 录入人工核验').click()
   await page.getByLabel('补件方式').selectOption('photo')
-  const image = await request.get('/api/examples/clear-label.png')
+  const image = await request.get('/api/examples/hot-bottle.jpg')
   await page.locator('input[type="file"]').setInputFiles({
-    name: 'clear-label.png', mimeType: 'image/png', buffer: await image.body(),
+    name: 'hot-bottle.jpg', mimeType: 'image/jpeg', buffer: await image.body(),
   })
   await page.getByRole('button', { name: '保存补件' }).click()
   await page.getByRole('button', { name: '同案重算' }).click()

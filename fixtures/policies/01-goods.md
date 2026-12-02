@@ -9,7 +9,7 @@
 实物售后退款以订单实付可退余额为上限。
 
 ### C-102 售后处理规则 📄
-<!-- {"scope":{"domain":"goods","gift_opened":true,"category":"coffee"},"specificity_tier":2,"amount_rule":{"operator":"fixed_deduction"}} -->
+<!-- {"scope":{"domain":"goods","gift_opened":true},"specificity_tier":2,"amount_rule":{"operator":"fixed_deduction"}} -->
 从实付可退余额中扣除出库明细记载的已拆封赠品价值，最低为零。
 
 ### C-090 已废止的按原价赔付规则

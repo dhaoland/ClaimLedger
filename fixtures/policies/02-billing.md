@@ -19,3 +19,7 @@
 ### B-125 旧版账务全额承诺
 <!-- {"scope":{"domain":"billing"},"specificity_tier":5,"refund_cap_cents":15000,"status":"superseded","effective_to":"2025-10-01T00:00:00Z"} -->
 历史 SLA 协议允许在服务中断时按最近一次收款全额返还。
+
+### B-211 部分履约的订阅退款
+<!-- {"scope":{"domain":"billing","scenario":"fulfilled_service"},"specificity_tier":4,"amount_rule":{"operator":"fixed_deduction","deduction_field":"fulfilled_nonrefundable_cents"}} -->
+从可退余额扣除账单中已履约且不可退的服务项目金额，按剩余重复收款核退。

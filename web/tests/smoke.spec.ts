@@ -13,7 +13,7 @@ test('no-key dossier, live events, and catch-up', async ({ page, request, baseUR
   expect(await health.json()).toMatchObject({ provider: 'replay' })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'ClaimLedger' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '咖啡机漏水售后争议' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Shopify Plus · BlendJet 2 便携榨汁机' })).toBeVisible()
   await expect(page.getByRole('status')).toHaveText('已连接')
   const saved = page.locator('[data-event="revision.saved"]')
   const trace = page.locator('[data-seq]')
@@ -24,7 +24,7 @@ test('no-key dossier, live events, and catch-up', async ({ page, request, baseUR
 
   await page.getByRole('button', { name: '运行研判' }).click()
   await expect(saved).toHaveCount(prior + 1)
-  await expect(page.getByTestId('proposed-refund')).toHaveText('¥385.00')
+  await expect(page.getByTestId('proposed-refund')).toHaveText('$64.00')
   await expect(page.locator('mark')).toHaveText('从实付可退余额中扣除出库明细记载的已拆封赠品价值，最低为零。')
   await expect(page.getByText('· Unicode 码点')).toBeVisible()
   await expect(page.getByRole('button', { name: '运行研判' })).toBeEnabled()
@@ -63,10 +63,10 @@ test('no-key dossier, live events, and catch-up', async ({ page, request, baseUR
     controller.abort()
   }
 
-  await page.getByRole('button', { name: /订阅费用重复计收/ }).click()
-  await expect(page.getByRole('heading', { name: '订阅费用重复计收' })).toBeVisible()
+  await page.getByRole('button', { name: /Shopify Payments · 订阅退款与事后拒付/ }).click()
+  await expect(page.getByRole('heading', { name: 'Shopify Payments · 订阅退款与事后拒付' })).toBeVisible()
   await page.getByRole('button', { name: '运行研判' }).click()
-  await expect(page.getByTestId('proposed-refund')).toHaveText('¥120.00')
+  await expect(page.getByTestId('proposed-refund')).toHaveText('$120.00')
   await expect(page.getByRole('button', { name: '运行研判' })).toBeEnabled()
   expect(errors).toEqual([])
 })

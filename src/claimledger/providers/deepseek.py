@@ -127,6 +127,10 @@ class ChatProvider:
 
     async def complete(self, request: Wire) -> ChatResult:
         response = await self.transport.exchange("chat", request)
+        choices = response.get("choices", [])
+        if len(choices) == 1 and choices[0].get("finish_reason") == "length":
+            extended = {**request, "max_tokens": request["max_tokens"] * 2}
+            response = await self.transport.exchange("chat", extended)
         try:
             return ChatResponse.model_validate(response).result()
         except ValidationError:

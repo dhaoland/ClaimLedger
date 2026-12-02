@@ -46,17 +46,12 @@ def test_policy_publication_blocks_stale_review_and_recomputes_incrementally(
             break
         time.sleep(0.2)
     assert revision["trigger_type"] == "policy_change"
-    assert revision["proposal"]["refund_cents"] == 42000
-    assert revision["proposal"]["compensation_cents"] == 3000
+    assert revision["proposal"]["refund_cents"] == 6900
+    assert revision["proposal"]["compensation_cents"] == 0
     assert {
         "field": "refund_cents",
-        "before": 38500,
-        "after": 42000,
-    } in revision["diff_from_prev"]
-    assert {
-        "field": "compensation_cents",
-        "before": 0,
-        "after": 3000,
+        "before": 6400,
+        "after": 6900,
     } in revision["diff_from_prev"]
     duplicate = integration.post("/api/policies/publish", json={})
     assert duplicate.json() == publication
@@ -104,6 +99,14 @@ def test_approved_distillation_recall_revoke_and_holdout_isolation(
     result = run(integration, "CL-1007")
     assert result["proposal"]["refund_cents"] == 11000
     assert [item["source_case_id"] for item in result["used_precedents"]] == ["CL-1006"]
+    sql(
+        "UPDATE orders SET items_json=jsonb_set(items_json,'{0,currency}','\"GBP\"',true)"
+        " WHERE order_id='ORDER-1007'"
+    )
+    try:
+        assert not run(integration, "CL-1007")["used_precedents"]
+    finally:
+        sql("UPDATE orders SET items_json=items_json #- '{0,currency}' WHERE order_id='ORDER-1007'")
     exported = integration.get("/api/precedents/export")
     assert exported.status_code == 200
     documents = [json.loads(line) for line in exported.text.splitlines()]

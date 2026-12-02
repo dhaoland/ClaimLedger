@@ -1,10 +1,12 @@
-import type { CaseSummary } from '../api'
+import type { CaseSummary, Currency } from '../api'
 
-export function money(cents: number) {
+export const currencySymbol: Record<Currency, string> = { CNY: '¥', USD: '$', GBP: '£' }
+
+export function money(cents: number, currency: Currency = 'CNY') {
   const value = BigInt(cents)
   const sign = value < 0n ? '-' : ''
   const abs = value < 0n ? -value : value
-  return `${sign}¥${(abs / 100n).toLocaleString('zh-CN')}.${(abs % 100n).toString().padStart(2, '0')}`
+  return `${sign}${currencySymbol[currency]}${(abs / 100n).toLocaleString('zh-CN')}.${(abs % 100n).toString().padStart(2, '0')}`
 }
 
 export const statusLabel: Record<CaseSummary['status'], string> = {
@@ -30,6 +32,8 @@ const errorLabel: Record<string, string> = {
   policy_inactive: '条款当前未生效',
   policy_evidence_mismatch: '条款与证据原文不一致',
   inputs_changed: '研判期间条款或金额发生变化',
+  market_policy_unavailable: '当前平台规则集适用于美国站，请按实际站点人工复核',
+  new_order_requires_live: '新导入订单使用 Live 模式研判。公开案例可在 Replay 模式逐案复跑',
   provider_error: '模型服务或回放请求失败',
   internal_error: '研判遇到内部错误',
   identity_mismatch: '凭证标识与台账错配',

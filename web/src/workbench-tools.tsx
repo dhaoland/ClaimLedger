@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { api, casePath, post, type Dossier, type Precedent, type Publication, type Revision } from './api'
+import { api, casePath, post, type Currency, type Dossier, type Precedent, type Publication, type Revision } from './api'
 import { IntakeEditor } from './intake'
 import { money } from './lib/format'
 import { Badge } from './ui'
@@ -14,10 +14,10 @@ const fieldNames: Record<string, string> = {
   policy_cap_cents: '条款上限', rationale: '裁定理由',
 }
 
-export function RevisionDiff({ revision }: { revision: Revision }) {
+export function RevisionDiff({ revision, currency }: { revision: Revision; currency: Currency }) {
   if (!revision.diff_from_prev.length) return null
   const value = (field: string, item: number | string) =>
-    field === 'policy_cap_cents' && item === Number.MAX_SAFE_INTEGER ? '按实付可退余额' : typeof item === 'number' && field.endsWith('_cents') ? money(item) : item
+    field === 'policy_cap_cents' && item === Number.MAX_SAFE_INTEGER ? '按实付可退余额' : typeof item === 'number' && field.endsWith('_cents') ? money(item, currency) : item
   return <section className="card revision-diff" aria-label="版本差异">
     <div className="card-head">
       <h3><GitCompareArrows size={14} aria-hidden="true" />版本差异</h3>
@@ -122,7 +122,7 @@ function PrecedentDialog({ close }: { close: () => void }) {
       {records.map((card) => <article key={card.precedent_id} className="precedent-record" data-revoked={card.revoked || undefined}>
         <div className="precedent-record-head">
           <code>{card.source_case_id}</code>
-          {card.revoked ? <Badge>已撤销</Badge> : <span className="amount">{money(card.refund_cents)}</span>}
+          {card.revoked ? <Badge>已撤销</Badge> : <span className="amount">{money(card.refund_cents, card.currency)}</span>}
         </div>
         <p>{card.scenario_summary}</p>
         <p className="principle">{card.ruling_principle}</p>

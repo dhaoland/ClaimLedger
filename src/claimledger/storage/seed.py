@@ -101,10 +101,11 @@ async def seed_database(
     *,
     refresh_policy_vectors: bool = False,
     corpus: Path = CORPUS,
+    historical: bool = False,
 ) -> None:
-    initial = load_seed()
+    initial = load_seed() if historical else Seed(version=1, cases=[])
     expanded = InvestigationSeed.model_validate_json(
-        (FIXTURES / "investigation-v2.json").read_bytes()
+        (FIXTURES / ("investigation-v2.json" if historical else "workbench.json")).read_bytes()
     )
     policies = load_policies(corpus)
     tokenizer = PolicyTokenizer(
@@ -174,7 +175,7 @@ async def seed_database(
             identity = expanded.orders[record.order_id]
             first = {
                 "kind": "billing_posted" if record.domain_type == "billing" else "delivered",
-                "at": "2026-11-08",
+                "at": str(identity.get("policy_event_at", "2026-11-08"))[:10],
                 "description": "客观签收或记账记录已落库。",
             }
             timeline = [
@@ -183,7 +184,7 @@ async def seed_database(
                     {
                         "kind": "audit_observation",
                         "sequence": index,
-                        "at": "2026-11-09",
+                        "at": "2026-11-09" if historical else first["at"],
                         "description": "物流或账单事件已复核，关联编号仅用于内部台账追溯。",
                     }
                     for index in range(20 if record.case_id == "CL-1001" else 2)
@@ -195,8 +196,12 @@ async def seed_database(
                     order_id, paid_cents, refunded_cents, items_json, timeline_events, seed_version
                 ) VALUES (%s, %s, %s, %s, %s, 3)
                 ON CONFLICT (order_id) DO UPDATE SET items_json = EXCLUDED.items_json,
+                    timeline_events = EXCLUDED.timeline_events,
+                    paid_cents = CASE WHEN %s THEN EXCLUDED.paid_cents ELSE orders.paid_cents END,
+                    refunded_cents = CASE WHEN %s THEN EXCLUDED.refunded_cents
+                        ELSE orders.refunded_cents END,
                     seed_version = 3
-                WHERE orders.seed_version < 3
+                WHERE orders.seed_version < 3 OR %s
                 """,
                 (
                     record.order_id,
@@ -204,6 +209,9 @@ async def seed_database(
                     record.refunded_cents,
                     Jsonb([{"name": record.item_name, **identity}]),
                     Jsonb(timeline),
+                    historical,
+                    historical,
+                    historical,
                 ),
             )
             await conn.execute(
@@ -213,8 +221,10 @@ async def seed_database(
                     media_refs, seed_version
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, 2)
                 ON CONFLICT (case_id) DO UPDATE SET
-                    media_refs = EXCLUDED.media_refs, seed_version = 2
-                WHERE dispute_cases.seed_version = 1
+                    media_refs = EXCLUDED.media_refs, title = EXCLUDED.title,
+                    domain_type = EXCLUDED.domain_type, customer_claim = EXCLUDED.customer_claim,
+                    requested_cents = EXCLUDED.requested_cents, seed_version = 2
+                WHERE dispute_cases.seed_version = 1 OR %s
                 """,
                 (
                     record.case_id,
@@ -224,8 +234,21 @@ async def seed_database(
                     record.customer_claim,
                     record.requested_cents,
                     Jsonb(expanded.media.get(record.case_id, [])),
+                    historical,
                 ),
             )
+            if not historical:
+                text = normalize_text(
+                    f"{record.item_name} · {identity.get('currency', 'CNY')} · "
+                    f"实付 {record.paid_cents} 分，已退 {record.refunded_cents} 分。"
+                )
+                await conn.execute(
+                    """INSERT INTO evidence_items(evidence_id,case_id,source_type,
+                    norm_text_utf8_lf,content_hash,meta_json,seed_version)
+                    VALUES (%s,%s,'TOOL',%s,%s,'{"origin":"erp_ledger"}',3)
+                    ON CONFLICT(evidence_id) DO NOTHING""",
+                    (f"{record.case_id}-ledger-v1", record.case_id, text, content_hash(text)),
+                )
         for record in initial.cases:
             for item in (record.evidence("POLICY"), record.evidence("TOOL")):
                 await conn.execute(

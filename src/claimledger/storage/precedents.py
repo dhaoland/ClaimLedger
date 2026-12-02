@@ -30,13 +30,15 @@ class Distillation(Contract):
 
 class Precedent(PrecedentRef):
     source_revision_id: UUID
+    currency: str = "CNY"
     revoked: bool
     created_at: datetime
 
 
 PRECEDENT_COLUMNS = """
     precedent_id, source_case_id, source_revision_id, scenario_summary, ruling_principle,
-    (scope_json->>'refund_cents')::bigint AS refund_cents, revoked, created_at
+    (scope_json->>'refund_cents')::bigint AS refund_cents, revoked, created_at,
+    coalesce(scope_json->>'currency','CNY') AS currency
 """
 
 
@@ -83,9 +85,11 @@ class PrecedentService:
                 await conn.execute(
                     """
                     SELECT c.case_id, c.domain_type, c.customer_claim, c.evaluation_split,
-                        r.run_id, r.review_note, r.proposal_json, r.policy_epoch
+                        r.run_id, r.review_note, r.proposal_json, r.policy_epoch,
+                        coalesce(o.items_json->0->>'currency','CNY') AS currency
                     FROM case_revisions r
                     JOIN dispute_cases c ON c.approved_revision_id = r.revision_id
+                    JOIN orders o USING (order_id)
                     WHERE r.revision_id = %s AND r.remember_precedent
                         AND c.evaluation_split IS DISTINCT FROM 'holdout'
                     """,
@@ -114,6 +118,7 @@ class PrecedentService:
             "domain": record["domain_type"],
             "refund_cents": data["refund_cents"],
             "policy_epoch": record["policy_epoch"],
+            "currency": record["currency"],
         }
         case_id = record["case_id"]
         async with self.repo.pool.connection() as conn:
@@ -177,6 +182,10 @@ class PrecedentService:
                     WHERE NOT p.revoked AND p.embedding IS NOT NULL AND p.source_case_id <> %s
                         AND c.evaluation_split IS DISTINCT FROM 'holdout'
                         AND p.created_at <= %s AND p.scope_json->>'domain' = %s
+                        AND coalesce(p.scope_json->>'currency','CNY') = (
+                            SELECT coalesce(o.items_json->0->>'currency','CNY')
+                            FROM orders o JOIN dispute_cases target USING (order_id)
+                            WHERE target.case_id = %s)
                         AND (p.embedding <=> %s::vector) < %s
                     ORDER BY p.embedding <=> %s::vector, p.precedent_id LIMIT 3
                     """,
@@ -184,6 +193,7 @@ class PrecedentService:
                         case_id,
                         as_of,
                         domain,
+                        case_id,
                         vector_text(vector),
                         MAX_PRECEDENT_COSINE_DISTANCE,
                         vector_text(vector),

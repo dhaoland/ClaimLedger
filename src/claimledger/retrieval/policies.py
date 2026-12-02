@@ -36,6 +36,7 @@ class PolicyScope(Contract):
 
 class AmountRule(Contract):
     operator: Literal["absolute_cap", "fixed_deduction", "percentage_deduction"]
+    deduction_field: Literal["fulfilled_nonrefundable_cents"] | None = None
     amount_cents: Cents | None = None
     fee_bps: int | None = Field(default=None, strict=True, ge=0, le=10000)
 
@@ -45,6 +46,8 @@ class AmountRule(Contract):
             raise ValueError("absolute_cap requires amount_cents")
         if (self.operator == "percentage_deduction") != (self.fee_bps is not None):
             raise ValueError("percentage_deduction requires fee_bps")
+        if self.deduction_field and self.operator != "fixed_deduction":
+            raise ValueError("deduction_field requires fixed_deduction")
         return self
 
 
@@ -60,10 +63,11 @@ def policy_limit(cap: int, scope: dict, remaining: int, facts: dict) -> int:
         if type(price) is not int or price < 0:
             raise RunRejected("missing_item_price")
         return (price * (10000 - rule.fee_bps) + 5000) // 10000
-    gift = facts.get("opened_gift_value_cents")
-    if type(gift) is not int or gift < 0:
-        raise RunRejected("missing_opened_gift_value")
-    return max(0, remaining - gift)
+    field = rule.deduction_field or "opened_gift_value_cents"
+    deduction = facts.get(field)
+    if type(deduction) is not int or deduction < 0:
+        raise RunRejected(f"missing_{field}")
+    return max(0, remaining - deduction)
 
 
 class Rules(Contract):

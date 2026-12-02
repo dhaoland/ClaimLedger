@@ -15,7 +15,7 @@ from claimledger.settings import FIXTURES
 from claimledger.storage.investigation import POLICY_LOCK, InvestigationRepository, epoch
 from claimledger.storage.repository import _append
 
-RECALL = FIXTURES / "changes" / "recall-2026-b4.md"
+RECALL = FIXTURES / "changes" / "blendjet-recall.md"
 IMPACT_PROMPT = (
     "Analyze the new policy against the existing candidate clauses. Return JSON with only "
     "overrides (list of existing clause identifiers) and rationale. Include only substantive "
@@ -24,13 +24,13 @@ IMPACT_PROMPT = (
 
 
 class PublishPolicy(Contract):
-    doc_id: str = Field(default="recall-2026-b4", pattern=r"^[A-Za-z0-9-]{1,60}$")
+    doc_id: str = Field(default="blendjet-recall", pattern=r"^[A-Za-z0-9-]{1,60}$")
     markdown: str | None = Field(default=None, max_length=18_000)
 
     expected_preview: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     def clause(self) -> Clause:
-        if self.markdown is None and self.doc_id != "recall-2026-b4":
+        if self.markdown is None and self.doc_id != "blendjet-recall":
             raise RunRejected("missing_policy_markdown")
         contents = (
             self.markdown if self.markdown is not None else RECALL.read_text(encoding="utf-8")
@@ -74,7 +74,7 @@ class PolicyImpactService:
         self.search = search
         self.chat = chat
         self.mode: ProviderMode = mode
-        self.tokenizer = PolicyTokenizer(["RECALL-2026B4", "2026-11-B4"])
+        self.tokenizer = PolicyTokenizer(["BJ-24069", "confirmed-24-069"])
 
     async def publish(self, command: PublishPolicy, *, preview: bool = False) -> Publication:
         clause = command.clause()

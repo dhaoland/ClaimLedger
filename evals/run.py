@@ -173,7 +173,11 @@ async def evaluate(
             ([item.clause_id for item in load_policies(Path(__file__).with_name("policies-v2"))],),
         )
     await seed_database(
-        search, mode, refresh_policy_vectors=True, corpus=Path(__file__).with_name("policies-v2")
+        search,
+        mode,
+        refresh_policy_vectors=True,
+        historical=True,
+        corpus=Path(__file__).with_name("policies-v2"),
     )
     async with AsyncConnectionPool[AsyncConnection[DictRow]](
         database_url(),

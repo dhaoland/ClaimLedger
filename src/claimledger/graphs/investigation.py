@@ -57,6 +57,13 @@ VISION = (
     "model, batch_code, serial_number, and bill_number, using null for absent fields. "
     "If identifiers are obscured set readable to false. Do not guess or infer values."
 )
+PHOTO_VISION = (
+    "Describe visible evidence only. Return JSON keys readable, model, batch_code, "
+    "serial_number, bill_number, visual_form. Use null for missing or uncertain codes. "
+    "For visual_form classify the visible shape as portable_blender, air_fryer, "
+    "plush_pouch_with_power_cord, other or null. Set readable false if the object "
+    "cannot be distinguished. A brand or product shape is never a model or serial number."
+)
 ADJUDICATE = (
     "Return only refund_cents, compensation_cents, clause_id, quote, and rationale in JSON. "
     "Use the case's selected current clause_id and copy a full sentence from policy verbatim "
@@ -136,17 +143,17 @@ def elapsed(start: float) -> int:
 def compare(media_id: str, reading: VisualReading, facts: Wire) -> VisualCheck:
     extracted = reading.model_dump(exclude={"readable"}, exclude_none=True)
     expected = {
-        key: facts.get(key) for key in ("model", "batch_code", "serial_number", "bill_number")
+        key: facts.get(key)
+        for key in ("model", "batch_code", "serial_number", "bill_number", "visual_form")
     }
     compared = {key: expected[key] for key in extracted}
-    has_identifier = bool({"batch_code", "serial_number", "bill_number"} & extracted.keys())
+    keys = {"batch_code", "serial_number", "bill_number", "visual_form"}
+    has_identifier = bool(keys & extracted.keys())
     if not reading.readable or not has_identifier:
         status = "unreadable"
     elif any(value is not None and value != extracted[key] for key, value in compared.items()):
         status = "mismatch"
-    elif not any(
-        compared.get(key) is not None for key in ("batch_code", "serial_number", "bill_number")
-    ):
+    elif not any(compared.get(key) is not None for key in keys):
         status = "unreadable"
     else:
         status = "matched"
@@ -399,10 +406,25 @@ class InvestigationGraph:
                     if uploaded is None:
                         raise RunRejected("media_not_found")
                     url = f"data:{uploaded['mime']};base64,{uploaded['image_base64']}"
+                photographic = url.startswith("data:image/jpeg;")
+                prompt = PHOTO_VISION if photographic else VISION
                 raw = await self.request(
-                    state, VISION, {"task": "extract visible identifiers"}, "vision", url
+                    state, prompt, {"task": "extract visible identifiers"}, "vision", url
                 )
-                evidence[media_id] = VisualReading.model_validate_json(raw).model_dump(mode="json")
+                try:
+                    payload = json.loads(raw)
+                except ValueError:
+                    raise RunRejected("invalid_provider_contract") from None
+                if (
+                    photographic
+                    and isinstance(payload, dict)
+                    and payload.get("type") == "json_object"
+                ):
+                    del payload["type"]
+                reading = VisualReading.model_validate(payload)
+                evidence[media_id] = reading.model_dump(
+                    exclude=set() if photographic else {"visual_form"}
+                )
             item = await self.repo.store_evidence(
                 inputs.case.case_id, "MEDIA", tool, canonical(evidence)
             )
@@ -507,7 +529,9 @@ class InvestigationGraph:
             and formula.get("operator") == "percentage_deduction"
             and formula.get("fee_bps", 0) >= 2000
         ):
-            if not (inputs.supplement_id and not inputs.media_ids):
+            if facts.get("warehouse_condition") != "buyer_damaged" and not (
+                inputs.supplement_id and not inputs.media_ids
+            ):
                 raise RunRejected("warehouse_inspection_required")
         if any(
             item.specificity_tier == chosen.specificity_tier
@@ -550,7 +574,13 @@ class InvestigationGraph:
                 paid_cents=ledger.paid_cents,
                 refunded_cents=ledger.refunded_cents,
                 policy_cap_cents=policy_limit(
-                    chosen.refund_cap_cents, chosen.scope_json, ledger.remaining_cents, facts
+                    chosen.refund_cap_cents,
+                    chosen.scope_json,
+                    ledger.remaining_cents,
+                    {
+                        **facts,
+                        "fulfilled_nonrefundable_cents": ledger.fulfilled_nonrefundable_cents,
+                    },
                 ),
             ).model_dump(mode="json"),
         }

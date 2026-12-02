@@ -1,6 +1,6 @@
 # ClaimLedger architecture
 
-ClaimLedger investigates disputes, presents evidence-linked proposals for human approval, and records the resulting fulfillment. PostgreSQL 16 with pgvector holds eight business tables. Alembic and the LangGraph checkpointer own their framework tables.
+ClaimLedger investigates disputes, presents evidence-linked proposals for human approval, and records the resulting fulfillment. PostgreSQL 16 with pgvector holds eight business tables. Seeded and imported disputes share the same orders, evidence, and investigation API. Source links and currency live in the order item metadata. The queue, receipts and revision diffs use integer minor units in the original currency, and precedent retrieval filters on that currency. Alembic and the LangGraph checkpointer own their framework tables.
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
 
 ## Investigation and evidence
 
-The LangGraph parent graph loads a case and starts a bounded child investigation. The planner selects evidence operations from a typed list, with at most five steps. The read MCP returns paid and refunded amounts, shipment or bill identifiers, objective timelines, and aggregated risk. Supplemental images are deterministic generated PNGs. The vision provider reads the pixels before the graph compares extracted fields with the MCP record. Mismatches, unreadable evidence, insufficient data, and exhausted budgets lead to a persisted manual hold.
+The LangGraph parent graph loads a case and starts a bounded child investigation. The planner selects evidence operations from a typed list, with at most five steps. The read MCP returns paid and refunded amounts, shipment or bill identifiers, objective timelines, and aggregated risk. The workbench reads the native JPEG bytes extracted from UK OPSS notices. Tristar uses visible model and batch text. BlendJet and Southern Arbor use visible product form, with serial and recall eligibility supplied separately by the ERP ledger. A blurred derivative tests the held-to-supplement path. Historical assessment inputs retain their original generated images. The vision provider reads the pixels before the graph compares extracted fields with the MCP record. Mismatches, unreadable evidence, insufficient data, and exhausted budgets lead to a persisted manual hold.
 
 Policy Markdown keeps parent sections, scope conditions, and exception clauses. PostgreSQL restricts retrieval by status, domain, policy epoch, and effective interval. The application calculates Okapi BM25 over jieba tokens with protected identifiers, retrieves cosine neighbors through pgvector, fuses ranks with RRF, and reranks with BGE. Applicability and specificity determine the entitlement and the disposition records excluded clauses.
 

@@ -1,6 +1,6 @@
 # Provider recordings
 
-`m4-v1.json` is the default workbench recording. It contains `sanitized_live` responses from DeepSeek, Ollama, and vLLM for the bundled synthetic disputes. The recording stores only request digests, checksummed response fields, and reported chat usage. The demo's manual-review branch uses the note in the repository README.
+`m4-v1.json` is the default workbench recording. It contains `sanitized_live` responses from DeepSeek, Ollama, and vLLM for the public-product training ledgers and official OPSS photographs. The recording stores only request digests, checksummed response fields, and reported chat usage. The demo's manual-review branch uses the note in the repository README.
 
 `m1-v1.json` is a deterministic unit-test baseline. Regenerate it with `uv run --locked python -m claimledger.providers.baseline` when its seed or wire format changes. `m2-v1.json` is a historical synthetic fixture from the original investigation build.
 

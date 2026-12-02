@@ -128,7 +128,8 @@ async def prepare(
     return (
         await policy.publish(
             PublishPolicy(
-                markdown=Path(__file__).with_name("recall-v2.md").read_text(encoding="utf-8")
+                doc_id="recall-2026-b4",
+                markdown=Path(__file__).with_name("recall-v2.md").read_text(encoding="utf-8"),
             )
         ),
         previous,

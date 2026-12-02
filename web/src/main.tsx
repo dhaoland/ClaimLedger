@@ -37,7 +37,7 @@ function Queue({ cases, active, select }: {
         aria-pressed={item.case_id === active} onClick={() => select(item.case_id)}>
         <span className="case-card-top"><code>{item.case_id}</code>{item.hold_reason === 'chargeback' ? <span className="badge">拒付跟进</span> : <StatusBadge status={item.status} />}</span>
         <strong>{item.title}</strong>
-        <span className="case-card-bottom"><Domain domain={item.domain_type} /><span className="amount">{money(item.requested_cents)}</span></span>
+        <span className="case-card-bottom"><Domain domain={item.domain_type} /><span className="amount">{money(item.requested_cents, item.currency)}</span></span>
       </button>)}
     </div>
   </nav>

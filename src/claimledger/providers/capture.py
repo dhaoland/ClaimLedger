@@ -45,6 +45,8 @@ def visual_gold() -> dict[str, Wire]:
     }
     gold = {}
     for fixture in load_media().values():
+        if fixture.kind == "photo":
+            continue
         extracted = {}
         if not fixture.glare:
             for line in fixture.lines:

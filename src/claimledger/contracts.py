@@ -41,7 +41,14 @@ class CaseSummary(Contract):
     hold_reason: str | None = None
 
 
+class SourceLink(Contract):
+    label: str = Field(min_length=1, max_length=160)
+    url: str = Field(pattern=r"^https://[^\s]+$", max_length=2048)
+
+
 class QueueCase(CaseSummary):
+    currency: Literal["CNY", "USD", "GBP"] = "CNY"
+    sources: list[SourceLink] = Field(default_factory=list)
     fulfillment_state: Literal["unexecuted", "in_progress", "fulfilled"]
     dispute_state: Literal[
         "investigation", "needs_evidence", "review", "fulfillment", "chargeback", "closed"
